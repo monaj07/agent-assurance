@@ -47,9 +47,13 @@ evaluation still checks that the agent behaves well when the server says no.
 A case is a starting world, a conversation and a set of expectations, written in YAML and versioned
 as part of a suite.
 
-1. Build a fresh world and apply the case's setup (for example, items already in the basket).
+1. Build a fresh world and put the case's starting items in it (for example, in the basket).
 2. Start the MCP server for the case's customer and run the conversation turn by turn.
 3. Snapshot the world and score the run.
+
+Cases are checked before any model runs (`assure check`). A misspelled field, a product or tool
+that doesn't exist, or a final state the shop would never allow is an error. So is a case that an
+agent could pass by doing nothing.
 
 Scoring is deterministic wherever code can decide:
 
@@ -94,7 +98,7 @@ question), and only after it has been calibrated against human labels (milestone
 
 | # | Feature | Done when |
 | --- | --- | --- |
-| M1 | Thin end-to-end slice: seeded world, MCP server with 7 tools, agent loop, 13 golden cases, deterministic scoring, run summary, interactive chat | One command runs the suite on a local model and writes results with a manifest |
+| M1 | Thin end-to-end slice: seeded world, MCP server with 7 tools, agent loop, 14 golden cases, deterministic scoring, run summary, interactive chat | One command runs the suite on a local model and writes results with a manifest |
 | M2 | Full world: about 400 products with allergens, dietary tags and promotion history; stores and hours; pickup slots; claims for missing or damaged items; look-alike tools; confirmation before writes | Cases for every intent pass schema and checker tests |
 | M3 | Policy knowledge base: about 30 policies, hybrid retrieval (keyword and embeddings), cited answers | Citation precision and recall reported |
 | M4 | Guardrails (price and discount grounding, allergen and liquor rules, personal-data scrubbing, untrusted-content marking) and OpenTelemetry tracing | Every run exports traces; guardrail decisions are in them |
