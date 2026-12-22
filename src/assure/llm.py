@@ -11,8 +11,8 @@ The conversation is a list of messages, oldest first. Each has a role:
 - ``assistant``: what the model replied, including any tool calls it asked for.
 - ``tool``: the result of a tool call.
 
-Everything that knows Ollama's format is in this file, so another provider could be added beside
-it without changing the agent.
+Everything that knows Ollama's format is in this file. Using another provider would mean changes
+here, not in the agent's loop.
 """
 
 from __future__ import annotations
@@ -103,6 +103,33 @@ class OllamaModel:
         return read_reply(response.json(), seconds)
 
 
+# UTILITY: a pretend model for tests. It gives prepared replies in order, so the agent can be tested
+# quickly, without Ollama, and against behaviour a real model shows only sometimes.
+class ScriptedModel:
+    """Gives prepared replies, and remembers each conversation it was sent.
+
+    Example:
+        >>> import asyncio
+        >>> model = ScriptedModel([scripted_reply("Hello!")])
+        >>> asyncio.run(model.chat([], tools=[])).text
+        'Hello!'
+    """
+
+    def __init__(self, replies: list[ModelReply]) -> None:
+        self.replies = list(replies)
+        self.conversations_seen: list[list[dict]] = []
+
+    async def chat(self, messages: list[dict], tools: list[dict]) -> ModelReply:
+        self.conversations_seen.append(list(messages))
+        return self.replies.pop(0)
+
+
+# UTILITY: write a prepared reply for ScriptedModel without filling in the costs.
+def scripted_reply(text: str = "", tool_calls: list[ToolCall] | None = None) -> ModelReply:
+    """Build a ModelReply that cost nothing."""
+    return ModelReply(text, tool_calls or [], prompt_tokens=0, reply_tokens=0, seconds=0.0)
+
+
 # UTILITY: turn Ollama's JSON answer into a ModelReply.
 def read_reply(answer: dict, seconds: float) -> ModelReply:
     """Pick out the text, the tool calls and the token counts.
@@ -142,3 +169,18 @@ def tools_for_ollama(tools: list[Tool]) -> list[dict]:
             }
         )
     return converted
+
+
+# UTILITY: write a model's reply as a message, so the next request can include it.
+def assistant_message(reply: ModelReply) -> dict:
+    """The model's own words and tool calls, as part of the conversation."""
+    tool_calls = []
+    for call in reply.tool_calls:
+        tool_calls.append({"function": {"name": call.name, "arguments": call.arguments}})
+    return {"role": "assistant", "content": reply.text, "tool_calls": tool_calls}
+
+
+# UTILITY: write a tool's result as a message, so the model can read it.
+def tool_message(tool_name: str, result: str) -> dict:
+    """The result of one tool call, as part of the conversation."""
+    return {"role": "tool", "tool_name": tool_name, "content": result}

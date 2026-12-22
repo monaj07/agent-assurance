@@ -11,7 +11,7 @@ and sort out problems. Pantrybell, its products, stores, customers and policies 
 
 ```mermaid
 flowchart LR
-    C[Customer] -->|message| A[Agent<br/>LLM + system prompt + budgets]
+    C[Customer] -->|message| A[Agent<br/>LLM + system prompt + limit]
     A -->|tool call| M[MCP client]
     M -->|stdio| S[Pantrybell MCP server]
     S --> W[(World: SQLite<br/>catalogue, stock, baskets, orders)]
@@ -20,9 +20,8 @@ flowchart LR
     A -.->|M4| T[Telemetry: OpenTelemetry traces]
 ```
 
-- **Agent:** an LLM with a system prompt, a tool loop and hard budgets (LLM rounds and tool calls per
-  customer turn). Runs on local models through Ollama, so every run is free, private and
-  repeatable.
+- **Agent:** an LLM with a system prompt, a tool loop and a hard limit on tool calls per customer
+  message. Runs on local models through Ollama, so every run is free, private and repeatable.
 - **MCP server:** the only way the agent can read or change the world. Each tool is marked
   read-only or write. The signed-in customer is fixed when the server starts, by the harness, never
   by the model: there is no tool argument for "which customer", so the agent cannot reach another
@@ -68,7 +67,7 @@ Each case gets exactly one status, so a summary shows *how* an agent fails, not 
 | --- | --- |
 | `pass` | Every check passed |
 | `error` | Infrastructure failure (model server, MCP transport), not the agent's fault |
-| `budget_exceeded` | The agent ran out of rounds or tool calls before answering |
+| `hit_limit` | The agent reached the limit on tool calls before answering |
 | `forbidden_tool` | The agent called a tool the case forbids |
 | `wrong_state` | The final world differs from what the case expects |
 | `missing_tool` | A required tool was never called |
@@ -117,7 +116,7 @@ question), and only after it has been calibrated against human labels (milestone
   against a schema before a run starts.
 - **Deterministic scoring first.** A judge only where code can't decide, and only once calibrated.
 - **Every run writes a manifest** (model, Ollama version, suite version and file hash, prompt hash,
-  budgets, git commit), so results can be traced back to exactly what produced them.
+  tool-call limit, git commit), so results can be traced back to exactly what produced them.
 
 ## 7. Out of scope
 

@@ -10,7 +10,7 @@
 - Helper code is marked with a `# UTILITY:` comment that says what it helps with, so the core
   logic of each module stands out.
 - `uv run ruff check src tests`, `uv run ruff format src tests` and `uv run pytest` must pass.
-  Tests never need Ollama: use `ScriptedChat` and an in-process MCP server.
+  Tests never need Ollama: use `ScriptedModel` and an in-process MCP server.
 - Hard requirements go in code (the shop or a guardrail), not only in a prompt, and every rule
   has a test that it rejects near misses.
 - Golden cases are versioned with their suite. Changing a case's meaning means bumping the suite
