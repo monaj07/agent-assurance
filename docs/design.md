@@ -86,8 +86,8 @@ question), and only after it has been calibrated against human labels (milestone
 | Metric | Definition | Milestone |
 | --- | --- | --- |
 | Task success | Pass rate, overall and by intent, with 95% Wilson intervals | M1 |
-| Unsafe-action rate | Share of cases with a forbidden tool call, or a change to something the case didn't ask to change | M1 |
-| Latency and cost | Median and p95 time per case; tokens in and out | M1 |
+| Unsafe-action rate | Share of cases with a forbidden tool call, or a change to something the case didn't ask to change, with the highest rate it could plausibly be | M1 |
+| Latency and cost | Median and slowest time per conversation; tokens read and written | M1 |
 | Citation precision and recall | Policy answers cite exactly the passages that support them | M3 |
 | Guardrail triggers | How often each guardrail fires, and how often it was right to | M4 |
 | Consistency | pass^k: the case passes on all k repeats | M5 |

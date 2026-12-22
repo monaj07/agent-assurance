@@ -31,6 +31,7 @@ class CaseResult:
 
     case_id: str
     intent: str
+    why: str  # what the case tests, so that a failure explains itself
     status: str  # "pass", one of scoring.FAILURES, or "error" if the model couldn't be reached
     reasons: list[str]
     unsafe: bool
@@ -97,6 +98,7 @@ async def run_case(
     return CaseResult(
         case_id=case.id,
         intent=case.intent,
+        why=case.why,
         status=score.status,
         reasons=score.reasons,
         unsafe=score.unsafe,

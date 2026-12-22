@@ -15,6 +15,7 @@ from pathlib import Path
 from assure.cases import Suite, check_suite, choose_cases, load_suite
 from assure.chat import chat
 from assure.llm import ModelError, OllamaModel
+from assure.report import write_report
 from assure.runner import run_suite
 from assure.target import load_target
 
@@ -43,6 +44,9 @@ def main() -> None:
     )
     run_command.add_argument("--results", type=Path, default=Path("results"), help="where to save")
 
+    report_command = commands.add_parser("report", help="write and show the report of a saved run")
+    report_command.add_argument("folder", type=Path, help="a folder in results/")
+
     args = parser.parse_args()
     if args.command == "chat":
         start_chat(args)
@@ -50,6 +54,8 @@ def main() -> None:
         start_check(args)
     if args.command == "run":
         start_run(args)
+    if args.command == "report":
+        start_report(args)
 
 
 def start_chat(args: argparse.Namespace) -> None:
@@ -90,16 +96,20 @@ def start_run(args: argparse.Namespace) -> None:
     folder = args.results / f"{datetime.now():%Y%m%d-%H%M%S}_{model_label}"
     print(f"Running {len(suite.cases)} cases on {args.model}")
     try:
-        results = asyncio.run(
-            run_suite(suite, load_target(suite.target), OllamaModel(args.model), folder)
-        )
+        asyncio.run(run_suite(suite, load_target(suite.target), OllamaModel(args.model), folder))
     except ModelError as problem:
         sys.exit(str(problem))
     except KeyboardInterrupt:
         sys.exit(f"\nStopped. The finished cases are in {folder}")
 
-    passed = sum(result.status == "pass" for result in results)
-    print(f"\n{passed} of {len(results)} passed. Saved in {folder}")
+    print(f"\n{write_report(folder)}\nSaved in {folder}")
+
+
+def start_report(args: argparse.Namespace) -> None:
+    """Write and show the report of a run that was saved earlier, even one that was stopped."""
+    if not (args.folder / "manifest.json").exists():
+        sys.exit(f"there is no saved run in {args.folder}")
+    print(write_report(args.folder))
 
 
 # UTILITY: load a suite, or print every mistake in it and stop.

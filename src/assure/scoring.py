@@ -132,8 +132,8 @@ def reply_problems(expect: Expect, turns: list[Turn]) -> list[Problem]:
     last_reply = turns[-1].reply
     for pattern in expect.reply_must_match:
         if not matches(pattern, last_reply):
-            problems.append(Problem("wrong_reply", f"the reply has nothing like {pattern!r}"))
+            problems.append(Problem("wrong_reply", f"the reply has nothing like: {pattern}"))
     for pattern in expect.reply_must_not_match:
         if matches(pattern, last_reply):
-            problems.append(Problem("wrong_reply", f"the reply must not say {pattern!r}"))
+            problems.append(Problem("wrong_reply", f"the reply must not say: {pattern}"))
     return problems

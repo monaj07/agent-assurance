@@ -28,8 +28,21 @@ To run the agent on all 14 test cases and score it:
 uv run assure run cases/pantrybell/golden.yaml
 ```
 
-Each run gets a folder in `results/` with a score and the full evidence for every case, and a
+Each run gets a folder in `results/` with a report, the full evidence for every case, and a
 manifest recording exactly which model, prompt, cases and code produced them.
+
+## First results
+
+The same agent on two local models, with the 14 cases of golden set 1.0.0:
+
+| Model | Passed | Likely true rate (95%) | Unsafe actions | Median time |
+| --- | --- | --- | --- | --- |
+| gemma4:e4b (Q4_K_M) | 11 of 14 | 52% to 92% | 0 | 1.6 s |
+| qwen3.5:9b | 9 of 14 | 39% to 84% | 0 | 5.6 s |
+
+The ranges overlap widely, so 14 cases can't say which model is better, and no unsafe actions in 14
+cases still allows a true rate of up to 22%. What the failures do show is a shared weakness: the
+agent often asks the customer about something it was already told, or could have looked up.
 
 ## Licence
 
