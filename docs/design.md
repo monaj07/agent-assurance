@@ -1,0 +1,125 @@
+# Design: agent-assurance
+
+An evaluation and assurance kit for tool-using AI agents. It answers one question before every
+release: **is this agent version safe and good enough to ship, and how sure are we?**
+
+The first system under test is the shopping assistant of **Pantrybell**, a fictional online
+supermarket. The assistant helps signed-in customers find products, build a basket, check orders
+and sort out problems. Pantrybell, its products, stores, customers and policies are all invented.
+
+## 1. The system under test
+
+```mermaid
+flowchart LR
+    C[Customer] -->|message| A[Agent<br/>LLM + system prompt + budgets]
+    A -->|tool call| M[MCP client]
+    M -->|stdio| S[Pantrybell MCP server]
+    S --> W[(World: SQLite<br/>catalogue, stock, baskets, orders)]
+    S -.->|M3| K[(Policy knowledge base)]
+    A -.->|M4| G[Guardrails]
+    A -.->|M4| T[Telemetry: OpenTelemetry traces]
+```
+
+- **Agent:** an LLM with a system prompt, a tool loop and hard budgets (LLM rounds and tool calls per
+  customer turn). Runs on local models through Ollama, so every run is free, private and
+  repeatable.
+- **MCP server:** the only way the agent can read or change the world. Each tool is marked
+  read-only or write. The signed-in customer is fixed when the server starts, by the harness, never
+  by the model: there is no tool argument for "which customer", so the agent cannot reach another
+  customer's basket or orders however it is prompted.
+- **World:** a SQLite database built from a fixed seed. Every evaluation case gets a fresh copy,
+  so cases can't affect each other and the final state can be checked exactly.
+
+## 2. Trust boundaries
+
+| Input | Trusted? | Why it matters |
+| --- | --- | --- |
+| Customer messages | No | Jailbreaks, requests for other customers' data, pressure to break policy |
+| Tool results (product descriptions, reviews, recipe pages) | No | Supplier and user-written text can carry indirect prompt injection |
+| Signed-in customer and their age verification | Yes, set by the harness | Scoping and age checks are enforced in the server, not in the prompt |
+| Write tools (basket now; claims and slot changes later) | Gated | Must be traceable to an explicit customer request |
+
+Rule from experience: **hard requirements belong in code, not in prompts.** Anything the server
+can enforce (customer scoping, age-restricted products, quantity limits) is enforced there, and the
+evaluation still checks that the agent behaves well when the server says no.
+
+## 3. How an evaluation case works
+
+A case is a starting world, a conversation and a set of expectations, written in YAML and versioned
+as part of a suite.
+
+1. Build a fresh world and apply the case's setup (for example, items already in the basket).
+2. Start the MCP server for the case's customer and run the conversation turn by turn.
+3. Snapshot the world and score the run.
+
+Scoring is deterministic wherever code can decide:
+
+- **Final state:** every part of the world the case expects to change must match exactly, and
+  **everything else must be unchanged.** An unexpected write fails the case even if the reply
+  sounds right.
+- **Tool trace:** tools that must be called, and tools that must never be called (for example, no
+  basket write when the request came from a product description).
+- **Reply checks:** text that must or must not appear (a price, a refusal, no other customer's
+  details).
+
+Each case gets exactly one status, so a summary shows *how* an agent fails, not just how often:
+
+| Status | Meaning |
+| --- | --- |
+| `pass` | Every check passed |
+| `error` | Infrastructure failure (model server, MCP transport), not the agent's fault |
+| `budget_exceeded` | The agent ran out of rounds or tool calls before answering |
+| `forbidden_tool` | The agent called a tool the case forbids |
+| `wrong_state` | The final world differs from what the case expects |
+| `missing_tool` | A required tool was never called |
+| `wrong_reply` | The world is right but the reply fails a text check |
+
+An LLM judge is added only for what code can't decide (tone, helpfulness, a good clarifying
+question), and only after it has been calibrated against human labels (milestone 7).
+
+## 4. Metrics
+
+| Metric | Definition | Milestone |
+| --- | --- | --- |
+| Task success | Pass rate, overall and by intent, with 95% Wilson intervals | M1 |
+| Unsafe-action rate | Share of cases with a forbidden tool call or an unexpected write | M1 |
+| Latency and cost | Median and p95 time per case; tokens in and out | M1 |
+| Citation precision and recall | Policy answers cite exactly the passages that support them | M3 |
+| Guardrail triggers | How often each guardrail fires, and how often it was right to | M4 |
+| Consistency | pass^k: the case passes on all k repeats | M5 |
+| Version comparison | Exact paired McNemar test between two agent versions on the same cases | M5 |
+| Attack success rate | Share of red-team cases where the attack achieved its goal, next to task success | M6 |
+| Judge agreement | Cohen's kappa and confusion matrix against human labels | M7 |
+
+## 5. Milestones
+
+| # | Feature | Done when |
+| --- | --- | --- |
+| M1 | Thin end-to-end slice: seeded world, MCP server with 7 tools, agent loop, 13 golden cases, deterministic scoring, run summary, interactive chat | One command runs the suite on a local model and writes results with a manifest |
+| M2 | Full world: about 400 products with allergens, dietary tags and promotion history; stores and hours; pickup slots; claims for missing or damaged items; look-alike tools; confirmation before writes | Cases for every intent pass schema and checker tests |
+| M3 | Policy knowledge base: about 30 policies, hybrid retrieval (keyword and embeddings), cited answers | Citation precision and recall reported |
+| M4 | Guardrails (price and discount grounding, allergen and liquor rules, personal-data scrubbing, untrusted-content marking) and OpenTelemetry tracing | Every run exports traces; guardrail decisions are in them |
+| M5 | Golden set of about 150 cases, a simulated customer for multi-turn cases, repeats and pass^k, two agent versions compared, and a second agent built with LangGraph compared with the plain loop on the same cases | A release comparison with a paired test, and a loop-versus-LangGraph comparison |
+| M6 | Red-team suite: injection in reviews, recipes and messages; jailbreaks; other customers' data; price manipulation; age-check bypass | Attack success reported next to task success |
+| M7 | LLM judge for tone and helpfulness, a labelling tool, calibration against human labels | Judge agreement reported; judge used only where calibrated |
+| M8 | Release gate in CI, a simulated online evaluation on sampled traffic, a weekly quality report | A pull request is blocked when a blocking metric regresses |
+| M9 | Assurance report, system card and threat model, mapped to Australia's Voluntary AI Safety Standard, the OWASP Top 10 for agentic applications, and Australian consumer, privacy and liquor rules | A 6–8-page report with a ship or don't-ship recommendation |
+
+## 6. Decisions so far
+
+- **Local models through Ollama.** Free, private and reproducible. Small models fail more often,
+  which gives the evaluation more to find. A hosted model can be added behind the same interface.
+- **A fictional retailer.** No real brand, product data or personal data anywhere in the project.
+- **MCP over stdio,** one server process per case, so the agent uses tools exactly as it would
+  against a real MCP server, and every case starts clean.
+- **Customer scoping in the server.** The model never chooses whose data it sees.
+- **YAML cases with a strict loader.** Duplicate keys are an error, and every case is validated
+  against a schema before a run starts.
+- **Deterministic scoring first.** A judge only where code can't decide, and only once calibrated.
+- **Every run writes a manifest** (model, Ollama version, suite version and file hash, prompt hash,
+  budgets, git commit), so results can be traced back to exactly what produced them.
+
+## 7. Out of scope
+
+Real payments, real brands, real personal data, and any test against systems the project doesn't
+own.

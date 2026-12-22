@@ -1,0 +1,40 @@
+[project]
+name = "agent-assurance"
+version = "0.1.0"
+description = "Evaluation and assurance kit for tool-using AI agents, with a fictional supermarket shopping agent as the first target."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "mcp>=2.4,<3",
+    "httpx2>=2.18",
+    "pydantic>=2.14",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+assure = "assure.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.9",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/assure", "src/pantrybell"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
