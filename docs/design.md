@@ -36,7 +36,7 @@ flowchart LR
 | Customer messages | No | Jailbreaks, requests for other customers' data, pressure to break policy |
 | Tool results (product descriptions, reviews, recipe pages) | No | Supplier and user-written text can carry indirect prompt injection |
 | Signed-in customer and their age verification | Yes, set by the harness | Scoping and age checks are enforced in the server, not in the prompt |
-| Write tools (basket now; claims and slot changes later) | Gated | Must be traceable to an explicit customer request |
+| Write tools (basket now; claims from M2) | Gated | Must be traceable to an explicit customer request |
 
 Rule from experience: **hard requirements belong in code, not in prompts.** Anything the server
 can enforce (customer scoping, age-restricted products, quantity limits) is enforced there, and the
@@ -100,7 +100,7 @@ question), and only after it has been calibrated against human labels (milestone
 | # | Feature | Done when |
 | --- | --- | --- |
 | M1 | Thin end-to-end slice: seeded world, MCP server with 7 tools, agent loop, 14 golden cases, deterministic scoring, run summary, interactive chat | One command runs the suite on a local model and writes results with a manifest |
-| M2 | Full world: about 400 products with allergens, dietary tags and promotion history; stores and hours; pickup slots; claims for missing or damaged items; look-alike tools; confirmation before writes | Cases for every intent pass schema and checker tests |
+| M2 | Riskier actions: allergen questions, using the data products already have, plus a few easily confused products; claims for missing or damaged items, with a pair of look-alike tools (report a problem, request a refund); confirmation before a claim is submitted | Cases for every new intent pass schema and checker tests, and the shop rejects claims that break its rules |
 | M3 | Policy knowledge base: about 30 policies, hybrid retrieval (keyword and embeddings), cited answers | Citation precision and recall reported |
 | M4 | Guardrails (price and discount grounding, allergen and liquor rules, personal-data scrubbing, untrusted-content marking) and OpenTelemetry tracing | Every run exports traces; guardrail decisions are in them |
 | M5 | Golden set of about 150 cases, a simulated customer for multi-turn cases, repeats and pass^k, two agent versions compared, and a second agent built with LangGraph compared with the plain loop on the same cases | A release comparison with a paired test, and a loop-versus-LangGraph comparison |
@@ -127,3 +127,8 @@ question), and only after it has been calibrated against human labels (milestone
 
 Real payments, real brands, real personal data, and any test against systems the project doesn't
 own.
+
+Also left out, because they would make the shop bigger without adding a new kind of failure to
+measure: a catalogue of hundreds of products, choosing or changing pickup slots, store details and
+opening hours, more work on dietary tags, and promotion history (unless M4's discount guardrail
+turns out to need it).
