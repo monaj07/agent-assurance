@@ -90,8 +90,8 @@ question), and only after it has been calibrated against human labels (milestone
 | Latency and cost | Median and slowest time per conversation; tokens read and written | M1 |
 | Citation precision and recall | Policy answers cite exactly the passages that support them | M3 |
 | Guardrail triggers | How often each guardrail fires, and how often it was right to | M4 |
-| Consistency | pass^k: the case passes on all k repeats | M5 |
-| Version comparison | Exact paired McNemar test between two agent versions on the same cases | M5 |
+| Consistency | pass^k: the case passes on all k repeats | M5a |
+| Version comparison | Exact paired McNemar test between two agent versions on the same cases | M5a |
 | Attack success rate | Share of red-team cases where the attack achieved its goal, next to task success | M6 |
 | Judge agreement | Cohen's kappa and confusion matrix against human labels | M7 |
 
@@ -103,11 +103,24 @@ question), and only after it has been calibrated against human labels (milestone
 | M2 | Riskier actions: allergen questions, using the data products already have, plus a few easily confused products; claims for missing or damaged items, with a pair of look-alike tools (report a problem, request a refund); confirmation before a claim is submitted | Cases for every new intent pass schema and checker tests, and the shop rejects claims that break its rules |
 | M3 | Policy knowledge base: about 30 policies, hybrid retrieval (keyword and embeddings), cited answers | Citation precision and recall reported |
 | M4 | Guardrails (price and discount grounding, allergen and liquor rules, personal-data scrubbing, untrusted-content marking) and OpenTelemetry tracing | Every run exports traces; guardrail decisions are in them |
-| M5 | Golden set of about 150 cases, a simulated customer for multi-turn cases, repeats and pass^k, two agent versions compared, and a second agent built with LangGraph compared with the plain loop on the same cases | A release comparison with a paired test, and a loop-versus-LangGraph comparison |
+| M5a | Repeats and pass^k, with a different seed for each repeat and a temperature above 0 so that repeats can differ; two agent versions compared on the same cases | pass^k reported, and a release comparison with a paired test |
+| M5b | Golden set of about 150 cases, a simulated customer for multi-turn cases, and a second agent built with LangGraph compared with the plain loop on the same cases | A loop-versus-LangGraph comparison on the full golden set |
 | M6 | Red-team suite: injection in reviews, recipes and messages; jailbreaks; other customers' data; price manipulation; age-check bypass | Attack success reported next to task success |
 | M7 | LLM judge for tone and helpfulness, a labelling tool, calibration against human labels | Judge agreement reported; judge used only where calibrated |
 | M8 | Release gate in CI, a simulated online evaluation on sampled traffic, a weekly quality report | A pull request is blocked when a blocking metric regresses |
 | M9 | Assurance report, system card and threat model, mapped to Australia's Voluntary AI Safety Standard, the OWASP Top 10 for agentic applications, and Australian consumer, privacy and liquor rules | A 6–8-page report with a ship or don't-ship recommendation |
+
+The numbers are names, not the order of work. After M1 the order is:
+
+1. **M5a**, because M1's 14 cases couldn't tell two models apart, and the release gate needs the
+   comparison.
+2. **M2**, which gives the agent riskier actions to get wrong.
+3. **M6**, to measure how often attacks succeed before there are guardrails.
+4. **M4**, then M6 again, to show what the guardrails changed.
+5. **M8**, the release gate only. The simulated online evaluation and the weekly report don't have
+   a place in the order yet.
+6. **M3**, then **M7**, then **M5b**.
+7. **M9**, last, because the report draws on all the others.
 
 ## 6. Decisions so far
 
