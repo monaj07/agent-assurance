@@ -22,6 +22,15 @@ uv run assure chat
 This signs you in as a fictional customer in a new world. After each reply it shows the tools the
 agent used and what really changed, read from the database rather than from the agent's words.
 
+To run the agent on all 14 test cases and score it:
+
+```bash
+uv run assure run cases/pantrybell/golden.yaml
+```
+
+Each run gets a folder in `results/` with a score and the full evidence for every case, and a
+manifest recording exactly which model, prompt, cases and code produced them.
+
 ## Licence
 
 Code: MIT.

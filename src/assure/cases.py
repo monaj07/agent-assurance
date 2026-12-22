@@ -120,6 +120,16 @@ def load_suite(path: Path) -> Suite:
     return Suite.model_validate(data)
 
 
+def choose_cases(suite: Suite, case_ids: list[str]) -> Suite:
+    """Keep only the named cases. Raises ValueError if one of them doesn't exist."""
+    known = {case.id for case in suite.cases}
+    for case_id in case_ids:
+        if case_id not in known:
+            raise ValueError(f"there is no case called {case_id!r} in {suite.suite}")
+    chosen = [case for case in suite.cases if case.id in case_ids]
+    return suite.model_copy(update={"cases": chosen})
+
+
 async def check_suite(suite: Suite, target: ModuleType) -> list[str]:
     """Look for cases that can't work with this target, and describe every problem found.
 

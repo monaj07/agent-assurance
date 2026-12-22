@@ -71,7 +71,7 @@ agent fails, not just how often. From `forbidden_tool` down, the table is in ord
 | Status | Meaning |
 | --- | --- |
 | `pass` | Every check passed |
-| `error` | Infrastructure failure (model server, MCP transport), not the agent's fault |
+| `error` | The model server gave no reply, which is not the agent's fault |
 | `forbidden_tool` | The agent called a tool the case forbids |
 | `hit_limit` | The agent reached the limit on tool calls before answering |
 | `wrong_state` | The final world differs from what the case expects |
@@ -120,8 +120,8 @@ question), and only after it has been calibrated against human labels (milestone
 - **YAML cases with a strict loader.** Duplicate keys are an error, and every case is validated
   against a schema before a run starts.
 - **Deterministic scoring first.** A judge only where code can't decide, and only once calibrated.
-- **Every run writes a manifest** (model, Ollama version, suite version and file hash, prompt hash,
-  tool-call limit, git commit), so results can be traced back to exactly what produced them.
+- **Every run writes a manifest** (the exact model, Ollama version, suite version, a fingerprint of
+  the cases, the prompt, the tool-call limit and the git commit), so results can be traced back to exactly what produced them.
 
 ## 7. Out of scope
 

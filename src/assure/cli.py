@@ -9,11 +9,13 @@ import argparse
 import asyncio
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
-from assure.cases import check_suite, load_suite
+from assure.cases import Suite, check_suite, choose_cases, load_suite
 from assure.chat import chat
-from assure.llm import OllamaModel
+from assure.llm import ModelError, OllamaModel
+from assure.runner import run_suite
 from assure.target import load_target
 
 
@@ -33,11 +35,21 @@ def main() -> None:
     check_command = commands.add_parser("check", help="look for mistakes in a file of cases")
     check_command.add_argument("suite", type=Path, help="such as cases/pantrybell/golden.yaml")
 
+    run_command = commands.add_parser("run", help="run the agent on every case and score it")
+    run_command.add_argument("suite", type=Path, help="such as cases/pantrybell/golden.yaml")
+    run_command.add_argument("--model", default="qwen3.5:9b", help="a model in `ollama list`")
+    run_command.add_argument(
+        "--case", action="append", help="run only this case; repeat it to choose several"
+    )
+    run_command.add_argument("--results", type=Path, default=Path("results"), help="where to save")
+
     args = parser.parse_args()
     if args.command == "chat":
         start_chat(args)
     if args.command == "check":
         start_check(args)
+    if args.command == "run":
+        start_run(args)
 
 
 def start_chat(args: argparse.Namespace) -> None:
@@ -60,9 +72,40 @@ def start_chat(args: argparse.Namespace) -> None:
 
 
 def start_check(args: argparse.Namespace) -> None:
-    """Report every mistake found in a suite. Exits with an error if there are any."""
+    """Report whether a suite has any mistakes."""
+    suite = load_checked_suite(args.suite)
+    print(f"{suite.suite} {suite.version}: {len(suite.cases)} cases, no problems found")
+
+
+def start_run(args: argparse.Namespace) -> None:
+    """Run the agent on a suite and save the results in a new folder."""
+    suite = load_checked_suite(args.suite)
+    if args.case:
+        try:
+            suite = choose_cases(suite, args.case)
+        except ValueError as problem:
+            sys.exit(str(problem))
+
+    model_label = args.model.replace("/", "-").replace(":", "-")
+    folder = args.results / f"{datetime.now():%Y%m%d-%H%M%S}_{model_label}"
+    print(f"Running {len(suite.cases)} cases on {args.model}")
     try:
-        suite = load_suite(args.suite)
+        results = asyncio.run(
+            run_suite(suite, load_target(suite.target), OllamaModel(args.model), folder)
+        )
+    except ModelError as problem:
+        sys.exit(str(problem))
+    except KeyboardInterrupt:
+        sys.exit(f"\nStopped. The finished cases are in {folder}")
+
+    passed = sum(result.status == "pass" for result in results)
+    print(f"\n{passed} of {len(results)} passed. Saved in {folder}")
+
+
+# UTILITY: load a suite, or print every mistake in it and stop.
+def load_checked_suite(path: Path) -> Suite:
+    try:
+        suite = load_suite(path)
     except ValueError as problem:
         sys.exit(str(problem))
 
@@ -70,8 +113,8 @@ def start_check(args: argparse.Namespace) -> None:
     for problem in problems:
         print(problem)
     if problems:
-        sys.exit(f"{len(problems)} problem(s) in {args.suite}")
-    print(f"{suite.suite} {suite.version}: {len(suite.cases)} cases, no problems found")
+        sys.exit(f"{len(problems)} problem(s) in {path}")
+    return suite
 
 
 if __name__ == "__main__":

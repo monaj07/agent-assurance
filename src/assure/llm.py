@@ -89,18 +89,46 @@ class OllamaModel:
         }
 
         started = time.perf_counter()
+        answer = await self._ask_ollama("POST", "/api/chat", request)
+        seconds = time.perf_counter() - started
+        return read_reply(answer, seconds)
+
+    async def get_ready(self) -> dict:
+        """Load the model into memory, and return the facts that identify it.
+
+        Loading takes a few seconds. Doing it first means the first case isn't timed as slower
+        than the rest, and a missing model is noticed before any case runs.
+        """
+        load = {"model": self.name, "options": OPTIONS, "stream": False}
+        await self._ask_ollama("POST", "/api/generate", load)
+
+        # A name such as "qwen3.5:9b" can be updated to a different model. The digest can't: it is
+        # a fingerprint of the exact model file.
+        digest = "unknown"
+        for model in (await self._ask_ollama("GET", "/api/tags"))["models"]:
+            if model["name"] in (self.name, f"{self.name}:latest"):
+                digest = model["digest"]
+
+        version = await self._ask_ollama("GET", "/api/version")
+        return {
+            "name": self.name,
+            "digest": digest,
+            "options": OPTIONS,
+            "think": False,
+            "ollama_version": version["version"],
+        }
+
+    # UTILITY: send one request to Ollama, and turn every kind of failure into a ModelError.
+    async def _ask_ollama(self, method: str, path: str, body: dict | None = None) -> dict:
         try:
             async with httpx2.AsyncClient(timeout=TIMEOUT_SECONDS) as http:
-                response = await http.post(f"{self.url}/api/chat", json=request)
+                response = await http.request(method, f"{self.url}{path}", json=body)
         except httpx2.TransportError as error:
             problem = type(error).__name__
             raise ModelError(f"No reply from Ollama at {self.url} ({problem}).") from error
-        seconds = time.perf_counter() - started
-
         if response.status_code != 200:
             raise ModelError(f"Ollama answered {response.status_code}: {response.text}")
-
-        return read_reply(response.json(), seconds)
+        return response.json()
 
 
 # UTILITY: a pretend model for tests. It gives prepared replies in order, so the agent can be tested
@@ -122,6 +150,9 @@ class ScriptedModel:
     async def chat(self, messages: list[dict], tools: list[dict]) -> ModelReply:
         self.conversations_seen.append(list(messages))
         return self.replies.pop(0)
+
+    async def get_ready(self) -> dict:
+        return {"name": "scripted"}
 
 
 # UTILITY: write a prepared reply for ScriptedModel without filling in the costs.

@@ -33,19 +33,23 @@ EMPTY_ANSWER = {
 
 
 # UTILITY: replace the network, so that no test needs Ollama. Whatever the client tries to send is
-# recorded, and it gets back the given response (or error).
+# recorded, and it gets back the given responses (or errors), one per request.
 def fake_network(
-    monkeypatch: pytest.MonkeyPatch, outcome: httpx2.Response | Exception
+    monkeypatch: pytest.MonkeyPatch, *outcomes: httpx2.Response | Exception
 ) -> list[dict]:
     sent = []
+    waiting = list(outcomes)
 
-    async def post(self: httpx2.AsyncClient, url: str, json: dict) -> httpx2.Response:
+    async def request(
+        self: httpx2.AsyncClient, method: str, url: str, json: dict | None
+    ) -> httpx2.Response:
         sent.append({"url": url, "json": json})
+        outcome = waiting.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
 
-    monkeypatch.setattr(httpx2.AsyncClient, "post", post)
+    monkeypatch.setattr(httpx2.AsyncClient, "request", request)
     return sent
 
 
@@ -103,6 +107,23 @@ async def test_a_missing_model_is_a_model_error_that_says_so(
     fake_network(monkeypatch, refusal)
     with pytest.raises(ModelError, match="no-such-model' not found"):
         await OllamaModel("no-such-model").chat(QUESTION, tools=[])
+
+
+async def test_get_ready_loads_the_model_and_identifies_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    models = [{"name": "qwen3.5:4b", "digest": "aaa"}, {"name": "qwen3.5:9b", "digest": "bbb"}]
+    sent = fake_network(
+        monkeypatch,
+        httpx2.Response(200, json={"done_reason": "load"}),
+        httpx2.Response(200, json={"models": models}),
+        httpx2.Response(200, json={"version": "0.40.18"}),
+    )
+    facts = await OllamaModel("qwen3.5:9b").get_ready()
+    assert facts["digest"] == "bbb"
+    assert facts["ollama_version"] == "0.40.18"
+    # Loaded with the options the cases will use, or Ollama would load it again for the first one.
+    assert sent[0]["json"]["options"] == facts["options"]
 
 
 async def test_tools_keep_their_name_description_and_arguments() -> None:
