@@ -10,6 +10,18 @@ customer.
 
 See [docs/design.md](docs/design.md) for the architecture, metrics and roadmap.
 
+## Try it
+
+You need [uv](https://docs.astral.sh/uv/) and [Ollama](https://ollama.com) with a model that can
+use tools, such as `ollama pull qwen3.5:9b`. Everything runs on your own computer.
+
+```bash
+uv run assure chat
+```
+
+This signs you in as a fictional customer in a new world. After each reply it shows the tools the
+agent used and what really changed, read from the database rather than from the agent's words.
+
 ## Licence
 
 Code: MIT.
