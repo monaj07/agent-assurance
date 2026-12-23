@@ -129,11 +129,16 @@ def failures(scored: list[dict]) -> list[str]:
 
 def how_it_was_made(manifest: dict) -> list[str]:
     """The facts needed to repeat the run, or to decide whether two runs can be compared."""
+    sampling = []
+    if "seeds" in manifest:  # older runs have the temperature and seed in the model's options
+        seeds = ", ".join(str(seed) for seed in manifest["seeds"])
+        sampling = [f"- Sampling: temperature {manifest['temperature']}, seeds {seeds}"]
     return [
         "## How this was made",
         "",
         f"- Started: {manifest['started_at']}",
         f"- Model: {manifest['model']}",
+        *sampling,
         f"- Cases: {manifest['suite']} {manifest['suite_version']}, "
         f"fingerprint `{manifest['cases_sha256'][:12]}`",
         f"- Code: commit `{manifest['git_commit'][:12]}`",

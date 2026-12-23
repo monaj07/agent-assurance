@@ -163,8 +163,11 @@ The numbers are names, not the order of work. After M1 the order is:
   against a schema before a run starts.
 - **Telemetry is a core part,** not an extra: it has its own milestone, early in the order.
 - **Deterministic scoring first.** A judge only where code can't decide, and only once calibrated.
-- **Every run writes a manifest** (the exact model, Ollama version, suite version, a fingerprint of
-  the cases, the prompt, the tool-call limit and the git commit), so results can be traced back to exactly what produced them.
+- **Every run writes a manifest** (the exact model, Ollama version, temperature and seeds, suite
+  version, a fingerprint of the cases, the prompt, the tool-call limit and the git commit), so
+  results can be traced back to exactly what produced them.
+- **Repeats at temperature 0 are refused.** There the seed changes nothing, so every repeat would be
+  a copy of the first, and the agent would look perfectly consistent without having been tested.
 
 ## 7. Out of scope
 

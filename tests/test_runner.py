@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import pytest
 
 from assure.cases import Case, choose_cases, load_suite
-from assure.llm import ModelError, ModelReply, ScriptedModel, ToolCall, scripted_reply
-from assure.runner import run_case, run_suite
+from assure.llm import ModelError, ModelReply, Sampling, ScriptedModel, ToolCall, scripted_reply
+from assure.runner import plan_repeats, run_case, run_suite
 from pantrybell import target as pantrybell
 from pantrybell.server import build_server
 
@@ -119,10 +119,10 @@ async def test_the_result_keeps_the_evidence() -> None:
 
 # UTILITY: a model that stops working after its prepared replies run out.
 class FailingModel(ScriptedModel):
-    async def chat(self, messages: list[dict], tools: list[dict]) -> ModelReply:
+    async def chat(self, messages: list[dict], tools: list[dict], sampling: Sampling) -> ModelReply:
         if not self.replies:
             raise ModelError("Ollama is down")
-        return await super().chat(messages, tools)
+        return await super().chat(messages, tools, sampling)
 
 
 async def test_a_model_failure_is_an_error_not_a_wrong_answer_and_the_run_goes_on(
@@ -150,6 +150,7 @@ async def test_a_run_saves_its_results_and_its_manifest(tmp_path: Path) -> None:
 
     manifest = json.loads((folder / "manifest.json").read_text())
     assert manifest["model"] == {"name": "scripted"}
+    assert (manifest["temperature"], manifest["seeds"]) == (0, [7])
     assert manifest["suite_version"] == SUITE.version
     assert manifest["case_count"] == 2
     assert manifest["system_prompt"] == TARGET.SYSTEM_PROMPT
@@ -183,3 +184,62 @@ async def test_an_unavailable_model_stops_the_run_before_it_starts(tmp_path: Pat
 async def test_an_unknown_case_is_refused() -> None:
     with pytest.raises(ValueError, match="no case called 'basket-add-999'"):
         choose_cases(SUITE, ["basket-add-001", "basket-add-999"])
+
+
+# ---- Repeats ----
+
+
+async def test_each_repeat_runs_the_whole_suite_with_its_own_seed(tmp_path: Path) -> None:
+    suite = choose_cases(SUITE, ["basket-add-001", "basket-view-001"])
+    one_round = PERFECT_AGENT["basket-add-001"] + PERFECT_AGENT["basket-view-001"]
+    model = ScriptedModel(one_round * 3)
+    folder = tmp_path / "run"
+    await run_suite(suite, TARGET, model, folder, repeats=3, temperature=0.8)
+
+    lines = [json.loads(line) for line in (folder / "results.jsonl").read_text().splitlines()]
+    assert [(line["repeat"], line["seed"], line["case_id"]) for line in lines] == [
+        (1, 7, "basket-add-001"),
+        (1, 7, "basket-view-001"),
+        (2, 8, "basket-add-001"),
+        (2, 8, "basket-view-001"),
+        (3, 9, "basket-add-001"),
+        (3, 9, "basket-view-001"),
+    ]
+    # What the model was really sent. Each round is 4 requests: 2 for each case.
+    assert model.samplings_seen == (
+        [Sampling(0.8, 7)] * 4 + [Sampling(0.8, 8)] * 4 + [Sampling(0.8, 9)] * 4
+    )
+    manifest = json.loads((folder / "manifest.json").read_text())
+    assert (manifest["temperature"], manifest["seeds"]) == (0.8, [7, 8, 9])
+
+
+async def test_a_repeat_starts_in_a_new_world_with_no_memory_of_the_last_one(
+    tmp_path: Path,
+) -> None:
+    suite = choose_cases(SUITE, ["basket-add-001"])
+    model = ScriptedModel(PERFECT_AGENT["basket-add-001"] * 2)
+    results = await run_suite(suite, TARGET, model, tmp_path / "run", repeats=2, temperature=1)
+    assert [result.before["basket"] for result in results] == [{}, {}]
+    assert [result.after["basket"] for result in results] == [{"P1001": 1}, {"P1001": 1}]
+    first, _, second, _ = model.conversations_seen
+    assert first == second
+
+
+async def test_repeats_that_would_all_be_the_same_are_refused(tmp_path: Path) -> None:
+    model = ScriptedModel([])
+    with pytest.raises(ValueError, match="temperature above 0"):
+        await run_suite(SUITE, TARGET, model, tmp_path / "run", repeats=2, temperature=0)
+    assert not (tmp_path / "run").exists()
+
+
+@pytest.mark.parametrize(("repeats", "temperature"), [(2, 0), (2, -0.5), (0, 1), (-1, 1)])
+def test_a_plan_that_tests_nothing_is_refused(repeats: int, temperature: float) -> None:
+    with pytest.raises(ValueError):
+        plan_repeats(repeats, temperature)
+
+
+@pytest.mark.parametrize(("repeats", "temperature"), [(1, 0), (1, 1), (2, 0.1)])
+def test_a_plan_just_inside_the_rules_is_accepted(repeats: int, temperature: float) -> None:
+    samplings = plan_repeats(repeats, temperature)
+    assert len({sampling.seed for sampling in samplings}) == repeats
+    assert {sampling.temperature for sampling in samplings} == {temperature}

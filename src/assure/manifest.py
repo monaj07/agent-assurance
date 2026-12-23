@@ -14,15 +14,19 @@ from types import ModuleType
 
 from assure.agent import MAX_TOOL_CALLS
 from assure.cases import Suite
+from assure.llm import Sampling
 
 
-def make_manifest(suite: Suite, target: ModuleType, model_facts: dict) -> dict:
+def make_manifest(
+    suite: Suite, target: ModuleType, model_facts: dict, samplings: list[Sampling]
+) -> dict:
     """Describe a run that is about to start.
 
     Args:
         suite: the cases that will run.
         target: the system being evaluated.
         model_facts: what the model's ``get_ready`` returned.
+        samplings: how the model will pick words in each repeat.
     """
     return {
         "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -32,6 +36,8 @@ def make_manifest(suite: Suite, target: ModuleType, model_facts: dict) -> dict:
         "cases_sha256": fingerprint(suite.model_dump_json()),
         "target": suite.target,
         "model": model_facts,
+        "temperature": samplings[0].temperature,  # the same for every repeat
+        "seeds": [sampling.seed for sampling in samplings],  # one for each repeat
         "system_prompt": target.SYSTEM_PROMPT,
         "max_tool_calls": MAX_TOOL_CALLS,
         "git_commit": git("rev-parse", "HEAD"),

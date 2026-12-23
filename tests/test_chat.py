@@ -9,7 +9,7 @@ import pytest
 import assure
 from assure.agent import MAX_TOOL_CALLS
 from assure.chat import chat, read_message
-from assure.llm import ModelError, ModelReply, ScriptedModel, ToolCall, scripted_reply
+from assure.llm import ModelError, ModelReply, Sampling, ScriptedModel, ToolCall, scripted_reply
 from assure.target import load_target
 from pantrybell.world import snapshot
 
@@ -74,7 +74,9 @@ async def test_an_unreachable_model_ends_the_chat_with_the_reason(
     world: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     class BrokenModel(ScriptedModel):
-        async def chat(self, messages: list[dict], tools: list[dict]) -> ModelReply:
+        async def chat(
+            self, messages: list[dict], tools: list[dict], sampling: Sampling
+        ) -> ModelReply:
             raise ModelError("No reply from Ollama")
 
     type_messages(monkeypatch, "Hi")

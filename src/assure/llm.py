@@ -26,12 +26,32 @@ from mcp.types import Tool
 OLLAMA_URL = "http://localhost:11434"
 TIMEOUT_SECONDS = 120
 
-# Settings that make runs repeatable and comparable.
+# Settings that are the same for every request. Changing one makes Ollama load the model again.
 OPTIONS = {
-    "temperature": 0,  # always pick the most likely next word, instead of choosing at random
-    "seed": 7,  # fixes any randomness that is left
     "num_ctx": 16384,  # room for the conversation and tools; Ollama drops old text beyond this
 }
+
+
+@dataclass(frozen=True)
+class Sampling:
+    """How the model picks each next word.
+
+    A model gives every possible next word a probability. At temperature 0 it takes the most likely
+    one every time. Above 0 it draws one at random, and a higher temperature gives unlikely words
+    more of a chance. The seed fixes the draw: the same seed gives the same reply again, and a
+    different seed can give a different reply.
+
+    The same reply again is only expected from the same setup: one computer, one model file, one
+    Ollama version and one request at a time. Anything else can shift the probabilities slightly,
+    and that is enough to change a word when two are almost tied.
+    """
+
+    temperature: float
+    seed: int
+
+
+# Used unless something else is asked for: no random draws, so a run can be repeated.
+REPEATABLE = Sampling(temperature=0, seed=7)
 
 
 @dataclass
@@ -77,13 +97,15 @@ class OllamaModel:
         self.name = name
         self.url = url
 
-    async def chat(self, messages: list[dict], tools: list[dict]) -> ModelReply:
+    async def chat(
+        self, messages: list[dict], tools: list[dict], sampling: Sampling = REPEATABLE
+    ) -> ModelReply:
         """Send the whole conversation and the available tools, and return the model's reply."""
         request = {
             "model": self.name,
             "messages": messages,
             "tools": tools,
-            "options": OPTIONS,
+            "options": OPTIONS | {"temperature": sampling.temperature, "seed": sampling.seed},
             "think": False,  # no hidden reasoning step: faster, and the same for every model
             "stream": False,  # wait for the whole reply instead of receiving it word by word
         }
@@ -134,7 +156,7 @@ class OllamaModel:
 # UTILITY: a pretend model for tests. It gives prepared replies in order, so the agent can be tested
 # quickly, without Ollama, and against behaviour a real model shows only sometimes.
 class ScriptedModel:
-    """Gives prepared replies, and remembers each conversation it was sent.
+    """Gives prepared replies, and remembers each conversation and sampling it was sent.
 
     Example:
         >>> import asyncio
@@ -146,9 +168,13 @@ class ScriptedModel:
     def __init__(self, replies: list[ModelReply]) -> None:
         self.replies = list(replies)
         self.conversations_seen: list[list[dict]] = []
+        self.samplings_seen: list[Sampling] = []
 
-    async def chat(self, messages: list[dict], tools: list[dict]) -> ModelReply:
+    async def chat(
+        self, messages: list[dict], tools: list[dict], sampling: Sampling = REPEATABLE
+    ) -> ModelReply:
         self.conversations_seen.append(list(messages))
+        self.samplings_seen.append(sampling)
         return self.replies.pop(0)
 
     async def get_ready(self) -> dict:

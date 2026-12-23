@@ -15,6 +15,8 @@ MANIFEST = {
     "case_count": 2,
     "cases_sha256": "a" * 64,
     "model": {"name": "test-model"},
+    "temperature": 0,
+    "seeds": [7],
     "git_commit": "b" * 40,
     "uncommitted_changes": False,
 }
@@ -144,6 +146,18 @@ def test_incomplete_and_untraceable_runs_are_marked() -> None:
     report = make_report(MANIFEST | {"uncommitted_changes": True}, [result()])
     assert "**Incomplete:** only 1 of 2 cases finished." in report
     assert "**Not traceable:**" in report
+
+
+def test_the_report_says_how_words_were_picked() -> None:
+    report = make_report(MANIFEST | {"temperature": 0.8, "seeds": [7, 8, 9]}, [result()] * 2)
+    assert "- Sampling: temperature 0.8, seeds 7, 8, 9" in report
+
+
+def test_a_run_saved_before_sampling_was_recorded_still_has_a_report() -> None:
+    older = {name: MANIFEST[name] for name in MANIFEST if name not in ("temperature", "seeds")}
+    report = make_report(older, [result(), result()])
+    assert "- Model: {'name': 'test-model'}" in report
+    assert "Sampling" not in report
 
 
 def test_the_report_is_made_from_the_saved_files(tmp_path: Path) -> None:

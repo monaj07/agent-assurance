@@ -17,8 +17,10 @@ from dataclasses import dataclass, field
 from mcp import Client
 
 from assure.llm import (
+    REPEATABLE,
     ModelReply,
     OllamaModel,
+    Sampling,
     ScriptedModel,
     ToolCall,
     assistant_message,
@@ -62,10 +64,15 @@ class Agent:
     """
 
     def __init__(
-        self, model: OllamaModel | ScriptedModel, client: Client, system_prompt: str
+        self,
+        model: OllamaModel | ScriptedModel,
+        client: Client,
+        system_prompt: str,
+        sampling: Sampling = REPEATABLE,
     ) -> None:
         self.model = model
         self.client = client
+        self.sampling = sampling
         # The whole conversation so far. The model has no memory, so it is sent every time.
         self.messages = [{"role": "system", "content": system_prompt}]
 
@@ -79,7 +86,7 @@ class Agent:
         turn = Turn()
 
         while True:
-            reply = await self.model.chat(self.messages, tools)
+            reply = await self.model.chat(self.messages, tools, self.sampling)
             turn.model_replies.append(reply)
 
             # Checked before calling anything, so a reply that would go over the limit runs none

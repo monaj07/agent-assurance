@@ -7,7 +7,7 @@ import pytest
 from mcp import Client
 
 from assure.agent import MAX_TOOL_CALLS, Agent
-from assure.llm import ModelError, ModelReply, ScriptedModel, ToolCall, scripted_reply
+from assure.llm import ModelError, ModelReply, Sampling, ScriptedModel, ToolCall, scripted_reply
 from pantrybell.server import build_server
 from pantrybell.world import snapshot
 
@@ -128,7 +128,9 @@ async def test_an_empty_reply_is_recorded_as_empty(client: Client) -> None:
 
 async def test_a_model_error_is_not_turned_into_a_reply(client: Client) -> None:
     class BrokenModel(ScriptedModel):
-        async def chat(self, messages: list[dict], tools: list[dict]) -> ModelReply:
+        async def chat(
+            self, messages: list[dict], tools: list[dict], sampling: Sampling
+        ) -> ModelReply:
             raise ModelError("Ollama is down")
 
     with pytest.raises(ModelError, match="Ollama is down"):

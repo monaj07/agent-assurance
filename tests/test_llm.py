@@ -4,7 +4,7 @@ import httpx2
 import pytest
 from mcp.types import Tool
 
-from assure.llm import ModelError, OllamaModel, ToolCall, tools_for_ollama
+from assure.llm import ModelError, OllamaModel, Sampling, ToolCall, tools_for_ollama
 
 pytestmark = pytest.mark.anyio  # the model client is async
 
@@ -85,8 +85,18 @@ async def test_the_request_carries_everything_the_model_needs(
     assert request["model"] == "qwen3.5:9b"
     assert request["messages"] == QUESTION
     assert request["tools"] == tools
-    assert request["options"]["temperature"] == 0
+    assert request["options"] == {"temperature": 0, "seed": 7, "num_ctx": 16384}
     assert request["think"] is False
+
+
+async def test_the_sampling_asked_for_is_the_one_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    answer = httpx2.Response(200, json=TWO_TOOL_CALLS)
+    sent = fake_network(monkeypatch, answer, answer)
+    model = OllamaModel("qwen3.5:9b")
+    await model.chat(QUESTION, [], Sampling(temperature=0.8, seed=11))
+    await model.chat(QUESTION, [])  # the first request's sampling must not be left behind
+    assert sent[0]["json"]["options"] == {"temperature": 0.8, "seed": 11, "num_ctx": 16384}
+    assert sent[1]["json"]["options"] == {"temperature": 0, "seed": 7, "num_ctx": 16384}
 
 
 @pytest.mark.parametrize(
