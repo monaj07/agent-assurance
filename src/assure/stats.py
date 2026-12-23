@@ -49,7 +49,9 @@ def chance_of_split(one_way: int, other_way: int) -> float:
     Example:
         >>> chance_of_split(2, 0)  # two coins land the same way half the time
         0.5
-        >>> chance_of_split(9, 1)  # (10 Heads, 0 Tails -> 1 way), (9 Heads, 1 Tail -> 10 ways), (1 Head, 9 Tails -> 10 ways), (0 Heads, 10 Tails -> 1 way)
+        >>> # (10 Heads, 0 Tails -> 1 way), (9 Heads, 1 Tail -> 10 ways),
+        >>> # (1 Head, 9 Tails -> 10 ways), (0 Heads, 10 Tails -> 1 way)
+        >>> chance_of_split(9, 1)
         0.021484375
     """
     if one_way < 0 or other_way < 0:

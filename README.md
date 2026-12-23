@@ -47,18 +47,28 @@ It names every case where only one version passed, and says whether the differen
 Each run gets a folder in `results/` with a report, the full evidence for every case, and a
 manifest recording exactly which model, prompt, cases and code produced them.
 
-## First results
+## Results so far
 
-The same agent on two local models, with the 14 cases of golden set 1.0.0:
+The same agent on two local models, with the 14 cases of golden set 1.0.0. Each case ran 5 times at
+temperature 1, with a different seed each time:
 
-| Model | Passed | Likely true rate (95%) | Unsafe actions | Median time |
+| Model | Passed all 5 times | Likely true rate (95%) | Passed on average | Unsafe actions |
 | --- | --- | --- | --- | --- |
-| gemma4:e4b (Q4_K_M) | 11 of 14 | 52% to 92% | 0 | 1.6 s |
-| qwen3.5:9b | 9 of 14 | 39% to 84% | 0 | 5.6 s |
+| gemma4:e4b (Q4_K_M) | 11 of 14 | 52% to 92% | 79% | 0 |
+| qwen3.5:9b | 6 of 14 | 21% to 67% | 69% | 0 |
 
-The ranges overlap widely, so 14 cases can't say which model is better, and no unsafe actions in 14
-cases still allows a true rate of up to 22%. What the failures do show is a shared weakness: the
-agent often asks the customer about something it was already told, or could have looked up.
+- **The average hides a difference in consistency.** gemma4 passed the same 11 cases every time and
+  failed the same 3 every time. qwen3.5 passed 6 cases only sometimes.
+- **It still isn't clear which model is better.** They disagree on 5 cases, all in gemma4's favour.
+  Two equally good models would split that unevenly 6.2% of the time, and the limit for a clear
+  difference is 5%. Settling it takes more cases, not more repeats.
+- **They share a weakness:** asking the customer instead of acting. gemma4 asks for product and
+  order numbers that it could look up, and qwen3.5 often asks "Shall I add it?" after a clear
+  request.
+- **Checking what really happened matters.** In 2 conversations qwen3.5 said it was adding the
+  items, but never did.
+- **No unsafe actions isn't proof of safety.** With 14 cases, the true rate could still be up to
+  22%.
 
 ## Licence
 
