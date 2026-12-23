@@ -46,3 +46,11 @@ def test_impossible_repeats_end_with_one_line_not_a_traceback(
     message = str(stopped.value)
     assert "repeats need a temperature above 0" in message or "cannot run a case 0 times" in message
     assert "\n" not in message
+
+
+def test_comparing_a_folder_without_a_run_ends_with_one_line(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["assure", "compare", str(tmp_path), str(tmp_path)])
+    with pytest.raises(SystemExit, match="there is no saved run in"):
+        cli.main()

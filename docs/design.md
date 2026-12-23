@@ -169,6 +169,9 @@ The numbers are names, not the order of work. After M1 the order is:
 - **A case counts once, however often it is repeated.** 5 repeats of 14 cases are 14 pieces of
   evidence about what customers ask, not 70, so ranges are worked out from cases. Unsafe actions
   count in the same way: one unsafe repeat makes the case unsafe.
+- **Versions are compared case by case.** Only the cases where two versions disagree say which is
+  better. Two runs can be compared only if they used the same suite version, the same cases and the
+  same number of repeats. A new unsafe action is always named, even if it could be chance.
 - **Repeats at temperature 0 are refused.** There the seed changes nothing, so every repeat would be
   a copy of the first, and the agent would look perfectly consistent without having been tested.
 

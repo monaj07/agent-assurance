@@ -14,6 +14,7 @@ from pathlib import Path
 
 from assure.cases import Suite, check_suite, choose_cases, load_suite
 from assure.chat import chat
+from assure.compare import compare_runs
 from assure.llm import REPEATABLE, ModelError, OllamaModel
 from assure.report import write_report
 from assure.runner import plan_repeats, run_suite
@@ -56,6 +57,10 @@ def main() -> None:
     report_command = commands.add_parser("report", help="write and show the report of a saved run")
     report_command.add_argument("folder", type=Path, help="a folder in results/")
 
+    compare_command = commands.add_parser("compare", help="compare two saved runs, case by case")
+    compare_command.add_argument("baseline", type=Path, help="the old version's folder in results/")
+    compare_command.add_argument("candidate", type=Path, help="the new version's folder")
+
     args = parser.parse_args()
     if args.command == "chat":
         start_chat(args)
@@ -65,6 +70,8 @@ def main() -> None:
         start_run(args)
     if args.command == "report":
         start_report(args)
+    if args.command == "compare":
+        start_compare(args)
 
 
 def start_chat(args: argparse.Namespace) -> None:
@@ -127,9 +134,24 @@ def start_run(args: argparse.Namespace) -> None:
 
 def start_report(args: argparse.Namespace) -> None:
     """Write and show the report of a run that was saved earlier, even one that was stopped."""
-    if not (args.folder / "manifest.json").exists():
-        sys.exit(f"there is no saved run in {args.folder}")
+    check_saved_run(args.folder)
     print(write_report(args.folder))
+
+
+def start_compare(args: argparse.Namespace) -> None:
+    """Show whether one saved run is better than another."""
+    check_saved_run(args.baseline)
+    check_saved_run(args.candidate)
+    try:
+        print(compare_runs(args.baseline, args.candidate))
+    except ValueError as problem:
+        sys.exit(str(problem))
+
+
+# UTILITY: stop with one line if a folder doesn't hold a saved run.
+def check_saved_run(folder: Path) -> None:
+    if not (folder / "manifest.json").exists():
+        sys.exit(f"there is no saved run in {folder}")
 
 
 # UTILITY: load a suite, or print every mistake in it and stop.

@@ -22,8 +22,7 @@ from assure.stats import likely_range
 
 def write_report(folder: Path) -> str:
     """Write ``report.md`` in a run's folder, and return its text."""
-    manifest = json.loads((folder / "manifest.json").read_text())
-    results = [json.loads(line) for line in (folder / "results.jsonl").read_text().splitlines()]
+    manifest, results = read_run(folder)
     text = make_report(manifest, results)
     (folder / "report.md").write_text(text)
     return text
@@ -31,8 +30,7 @@ def write_report(folder: Path) -> str:
 
 def make_report(manifest: dict, results: list[dict]) -> str:
     """Build the report as Markdown text."""
-    # Runs saved before repeats existed ran every case once.
-    repeats = len(manifest["seeds"]) if "seeds" in manifest else 1
+    repeats = count_repeats(manifest)
     # A result with the status "error" never got an answer from the model, so it can't be scored.
     scored = [result for result in results if result["status"] != "error"]
     cases = group_by_case(scored)
@@ -240,6 +238,19 @@ def one_line(text: str) -> str:
         'Your basket: - Milk'
     """
     return " ".join(text.split())
+
+
+# UTILITY: read back the two files that a run saves.
+def read_run(folder: Path) -> tuple[dict, list[dict]]:
+    manifest = json.loads((folder / "manifest.json").read_text())
+    results = [json.loads(line) for line in (folder / "results.jsonl").read_text().splitlines()]
+    return manifest, results
+
+
+# UTILITY: how many times a run was asked to repeat each case. Runs saved before repeats existed
+# ran every case once.
+def count_repeats(manifest: dict) -> int:
+    return len(manifest["seeds"]) if "seeds" in manifest else 1
 
 
 # UTILITY: put the repeats of each case together, in the order they ran.

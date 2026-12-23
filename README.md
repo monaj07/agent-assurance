@@ -36,6 +36,14 @@ uv run assure run cases/pantrybell/golden.yaml --repeats 5 --temperature 1
 
 The report then gives pass^5, the share of cases that passed all five times.
 
+To compare two versions of the agent, give both folders, with the old version first:
+
+```bash
+uv run assure compare results/OLD results/NEW
+```
+
+It names every case where only one version passed, and says whether the difference could be chance.
+
 Each run gets a folder in `results/` with a report, the full evidence for every case, and a
 manifest recording exactly which model, prompt, cases and code produced them.
 

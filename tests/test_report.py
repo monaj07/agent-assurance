@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
+from itertools import product
 from pathlib import Path
 
 import pytest
 
 from assure.report import make_report, passed_every_time, write_report
-from assure.stats import likely_range
+from assure.stats import chance_of_split, likely_range
 
 MANIFEST = {
     "started_at": "2026-12-22T10:00:00+11:00",
@@ -86,6 +87,29 @@ def test_more_cases_give_a_narrower_range() -> None:
 def test_impossible_counts_are_refused(count: int, total: int) -> None:
     with pytest.raises(ValueError, match="cannot work out a rate"):
         likely_range(count, total)
+
+
+@pytest.mark.parametrize("coins", range(1, 11))
+def test_chance_of_split_matches_counting_every_way_the_coins_can_land(coins: int) -> None:
+    landings = list(product([0, 1], repeat=coins))
+    for one_way in range(coins + 1):
+        other_way = coins - one_way
+        as_uneven = 0
+        for landing in landings:
+            heads = sum(landing)
+            if abs(heads - (coins - heads)) >= abs(one_way - other_way):
+                as_uneven += 1
+        assert chance_of_split(one_way, other_way) == pytest.approx(as_uneven / len(landings))
+
+
+def test_no_disagreements_say_nothing() -> None:
+    assert chance_of_split(0, 0) == 1
+
+
+@pytest.mark.parametrize(("one_way", "other_way"), [(-1, 3), (3, -1)])
+def test_an_impossible_split_is_refused(one_way: int, other_way: int) -> None:
+    with pytest.raises(ValueError, match="cannot split"):
+        chance_of_split(one_way, other_way)
 
 
 # ---- The report ----
