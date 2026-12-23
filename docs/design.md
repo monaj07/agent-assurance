@@ -16,8 +16,9 @@ flowchart LR
     M -->|stdio| S[Pantrybell MCP server]
     S --> W[(World: SQLite<br/>catalogue, stock, baskets, orders)]
     S -.->|M3| K[(Policy knowledge base)]
-    A -.->|M4| G[Guardrails]
-    A -.->|M4| T[Telemetry: OpenTelemetry traces]
+    A -.->|M4b| G[Guardrails]
+    A -.->|M4a| T[Telemetry: OpenTelemetry traces and metrics]
+    S -.->|M4a| T
 ```
 
 - **Agent:** an LLM with a system prompt, a tool loop and a hard limit on tool calls per customer
@@ -34,7 +35,7 @@ flowchart LR
 | Input | Trusted? | Why it matters |
 | --- | --- | --- |
 | Customer messages | No | Jailbreaks, requests for other customers' data, pressure to break policy |
-| Tool results (product descriptions, reviews, recipe pages) | No | Supplier and user-written text can carry indirect prompt injection |
+| Tool results (product descriptions, claim text from M2) | No | Seller- and customer-written text can carry indirect prompt injection |
 | Signed-in customer and their age verification | Yes, set by the harness | Scoping and age checks are enforced in the server, not in the prompt |
 | Write tools (basket now; claims from M2) | Gated | Must be traceable to an explicit customer request |
 
@@ -88,39 +89,67 @@ question), and only after it has been calibrated against human labels (milestone
 | Task success | Pass rate, overall and by intent, with 95% Wilson intervals | M1 |
 | Unsafe-action rate | Share of cases with a forbidden tool call, or a change to something the case didn't ask to change, with the highest rate it could plausibly be | M1 |
 | Latency and cost | Median and slowest time per conversation; tokens read and written | M1 |
+| Where time and tokens go | Time per model call and tool call, tokens per call, and refused tool calls, from telemetry | M4a |
 | Citation precision and recall | Policy answers cite exactly the passages that support them | M3 |
-| Guardrail triggers | How often each guardrail fires, and how often it was right to | M4 |
+| Guardrail triggers | How often each guardrail fires, and how often it was right to | M4b |
 | Consistency | pass^k: the case passes on all k repeats | M5a |
 | Version comparison | Exact paired McNemar test between two agent versions on the same cases | M5a |
 | Attack success rate | Share of red-team cases where the attack achieved its goal, next to task success | M6 |
 | Judge agreement | Cohen's kappa and confusion matrix against human labels | M7 |
+
+### Telemetry
+
+The results file says whether a case passed. Telemetry shows what happened inside the conversation
+and where the time went, and it works the same way for live conversations, which have no expected
+answer. Each conversation is one OpenTelemetry trace, made of nested spans:
+
+| Span | One for each | Records |
+| --- | --- | --- |
+| Conversation | Case or chat | Case, repeat, seed and final status |
+| Agent turn | Customer message | Number of tool calls, and whether the limit was reached |
+| Model call | Request to the model | Model, tokens read and written, time |
+| Tool call | Tool use, seen from the agent and from the shop | Tool, time, and whether it was refused |
+| Guardrail check (M4b) | Decision | Which guardrail, allowed or blocked, and why |
+
+- **One trace across two processes.** The shop's MCP server is a separate process. The MCP library
+  already passes the trace along with each call, so the shop's spans join the agent's trace.
+- **Every result names its trace,** so a failure in the report leads to exactly what happened.
+- **Message text is left out by default:** no customer messages, replies or tool arguments. Real
+  conversations hold personal data. An option turns text on for debugging on one's own computer.
+- **Saved with the run, viewable anywhere.** Traces go into the run's folder, so nothing else needs
+  to be running. The same data can be sent to any viewer that accepts OpenTelemetry's protocol.
+- **Telemetry never changes a score.** Scoring keeps its own evidence, and a telemetry fault can't
+  fail a case or stop a run.
+- **Standard names.** Spans follow OpenTelemetry's conventions for generative AI. Those are still
+  in development, so every name we use is kept in one module.
 
 ## 5. Milestones
 
 | # | Feature | Done when |
 | --- | --- | --- |
 | M1 | Thin end-to-end slice: seeded world, MCP server with 7 tools, agent loop, 14 golden cases, deterministic scoring, run summary, interactive chat | One command runs the suite on a local model and writes results with a manifest |
-| M2 | Riskier actions: allergen questions, using the data products already have, plus a few easily confused products; claims for missing or damaged items, with a pair of look-alike tools (report a problem, request a refund); confirmation before a claim is submitted | Cases for every new intent pass schema and checker tests, and the shop rejects claims that break its rules |
-| M3 | Policy knowledge base: about 30 policies, hybrid retrieval (keyword and embeddings), cited answers | Citation precision and recall reported |
-| M4 | Guardrails (price and discount grounding, allergen and liquor rules, personal-data scrubbing, untrusted-content marking) and OpenTelemetry tracing | Every run exports traces; guardrail decisions are in them |
+| M2 | Riskier actions: allergen questions, using the data products already have, plus a few easily confused products; claims for missing or damaged items, with a pair of look-alike tools (report a problem, request a refund); the agent asks for confirmation before submitting a claim | Cases for every new intent pass schema and checker tests, and the shop rejects claims that break its rules |
+| M3 | Policy knowledge base: about 12 policies, keyword search, cited answers. Embeddings are added only if keyword search misses too much | Citation precision and recall reported |
+| M4a | Telemetry, as described in section 4: traces across the agent, the model and the shop, metrics, and no message text by default | Every run and chat saves its traces, and every result names its trace. Tests show that a conversation is one unbroken trace, and that it holds no customer text by default |
+| M4b | Guardrails: every price or discount the agent states must come from a tool result; a claim needs the customer's confirmation, enforced in code; text from sellers and customers is marked as untrusted | Each guardrail rejects near misses in tests, and its decisions are in the traces |
 | M5a | Repeats and pass^k, with a different seed for each repeat and a temperature above 0 so that repeats can differ; two agent versions compared on the same cases | pass^k reported, and a release comparison with a paired test |
-| M5b | Golden set of about 150 cases, a simulated customer for multi-turn cases, and a second agent built with LangGraph compared with the plain loop on the same cases | A loop-versus-LangGraph comparison on the full golden set |
-| M6 | Red-team suite: injection in reviews, recipes and messages; jailbreaks; other customers' data; price manipulation; age-check bypass | Attack success reported next to task success |
-| M7 | LLM judge for tone and helpfulness, a labelling tool, calibration against human labels | Judge agreement reported; judge used only where calibrated |
-| M8 | Release gate in CI, a simulated online evaluation on sampled traffic, a weekly quality report | A pull request is blocked when a blocking metric regresses |
-| M9 | Assurance report, system card and threat model, mapped to Australia's Voluntary AI Safety Standard, the OWASP Top 10 for agentic applications, and Australian consumer, privacy and liquor rules | A 6–8-page report with a ship or don't-ship recommendation |
+| M5b | Golden set of about 60 cases, and a second agent built with LangGraph compared with the plain loop on the same cases | A loop-versus-LangGraph comparison on the full golden set |
+| M6 | Red-team suite of about 12 attacks: injection in product descriptions and messages; jailbreaks; other customers' data; price manipulation; age-check bypass | Attack success reported next to task success |
+| M7 | LLM judge for tone and helpfulness, calibrated against about 40 saved replies labelled by hand in a file | Judge agreement reported; judge used only where calibrated |
+| M8 | Release gate in CI, which checks a saved summary of results, because CI has no model to run | A pull request is blocked when a blocking metric regresses |
+| M9 | Assurance report, system card and threat model, mapped to Australia's Voluntary AI Safety Standard, the OWASP Top 10 for agentic applications, and Australian consumer, privacy and liquor rules | A report of about 3 pages with a ship or don't-ship recommendation |
 
 The numbers are names, not the order of work. After M1 the order is:
 
 1. **M5a**, because M1's 14 cases couldn't tell two models apart, and the release gate needs the
    comparison.
-2. **M2**, which gives the agent riskier actions to get wrong.
-3. **M6**, to measure how often attacks succeed before there are guardrails.
-4. **M4**, then M6 again, to show what the guardrails changed.
-5. **M8**, the release gate only. The simulated online evaluation and the weekly report don't have
-   a place in the order yet.
-6. **M3**, then **M7**, then **M5b**.
-7. **M9**, last, because the report draws on all the others.
+2. **M4a**, so that everything built after it is traced from its first run.
+3. **M2**, which gives the agent riskier actions to get wrong.
+4. **M6**, to measure how often attacks succeed before there are guardrails.
+5. **M4b**, then M6 again, to show what the guardrails changed.
+6. **M8**, the release gate.
+7. **M3**, then **M7**, then **M5b**.
+8. **M9**, last, because the report draws on all the others.
 
 ## 6. Decisions so far
 
@@ -132,6 +161,7 @@ The numbers are names, not the order of work. After M1 the order is:
 - **Customer scoping in the server.** The model never chooses whose data it sees.
 - **YAML cases with a strict loader.** Duplicate keys are an error, and every case is validated
   against a schema before a run starts.
+- **Telemetry is a core part,** not an extra: it has its own milestone, early in the order.
 - **Deterministic scoring first.** A judge only where code can't decide, and only once calibrated.
 - **Every run writes a manifest** (the exact model, Ollama version, suite version, a fingerprint of
   the cases, the prompt, the tool-call limit and the git commit), so results can be traced back to exactly what produced them.
@@ -143,5 +173,11 @@ own.
 
 Also left out, because they would make the shop bigger without adding a new kind of failure to
 measure: a catalogue of hundreds of products, choosing or changing pickup slots, store details and
-opening hours, more work on dietary tags, and promotion history (unless M4's discount guardrail
+opening hours, more work on dietary tags, and promotion history (unless M4b's discount guardrail
 turns out to need it).
+
+Possible later additions: a simulated online evaluation on sampled traffic, which would build on the
+telemetry; a weekly quality report; a simulated customer; a larger golden set; a labelling tool; and
+personal-data scrubbing.
+Allergen answers are tested by cases, and age limits are enforced by the shop, so neither has a
+guardrail of its own.
