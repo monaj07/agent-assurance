@@ -14,9 +14,9 @@ from pathlib import Path
 
 from assure.cases import Suite, check_suite, choose_cases, load_suite
 from assure.chat import chat
-from assure.llm import ModelError, OllamaModel
+from assure.llm import REPEATABLE, ModelError, OllamaModel
 from assure.report import write_report
-from assure.runner import run_suite
+from assure.runner import plan_repeats, run_suite
 from assure.target import load_target
 
 
@@ -41,6 +41,15 @@ def main() -> None:
     run_command.add_argument("--model", default="qwen3.5:9b", help="a model in `ollama list`")
     run_command.add_argument(
         "--case", action="append", help="run only this case; repeat it to choose several"
+    )
+    run_command.add_argument(
+        "--repeats", type=int, default=1, help="run every case this many times, to see if it varies"
+    )
+    run_command.add_argument(
+        "--temperature",
+        type=float,
+        default=REPEATABLE.temperature,
+        help="how freely the model picks words; repeats need more than 0, such as 1",
     )
     run_command.add_argument("--results", type=Path, default=Path("results"), help="where to save")
 
@@ -86,17 +95,28 @@ def start_check(args: argparse.Namespace) -> None:
 def start_run(args: argparse.Namespace) -> None:
     """Run the agent on a suite and save the results in a new folder."""
     suite = load_checked_suite(args.suite)
-    if args.case:
-        try:
+    try:
+        if args.case:
             suite = choose_cases(suite, args.case)
-        except ValueError as problem:
-            sys.exit(str(problem))
+        # run_suite checks this too. Checking here gives a one-line message instead of a traceback.
+        plan_repeats(args.repeats, args.temperature)
+    except ValueError as problem:
+        sys.exit(str(problem))
 
     model_label = args.model.replace("/", "-").replace(":", "-")
     folder = args.results / f"{datetime.now():%Y%m%d-%H%M%S}_{model_label}"
-    print(f"Running {len(suite.cases)} cases on {args.model}")
+    times = f", {args.repeats} times each," if args.repeats > 1 else ""
+    print(f"Running {len(suite.cases)} cases{times} on {args.model}")
+    run = run_suite(
+        suite,
+        load_target(suite.target),
+        OllamaModel(args.model),
+        folder,
+        repeats=args.repeats,
+        temperature=args.temperature,
+    )
     try:
-        asyncio.run(run_suite(suite, load_target(suite.target), OllamaModel(args.model), folder))
+        asyncio.run(run)
     except ModelError as problem:
         sys.exit(str(problem))
     except KeyboardInterrupt:

@@ -3,6 +3,10 @@
 It is written from the two files a run saves, so it can be made again later without running the
 agent. It answers, in this order: how good is the agent, how sure are we, was anything unsafe, and
 what exactly went wrong?
+
+When a run repeats every case, the main number is pass^k: the share of cases that passed all k
+times. The average alone hides the difference between an agent that always fails a few cases and one
+that sometimes fails any of them.
 """
 
 from __future__ import annotations
@@ -27,35 +31,65 @@ def write_report(folder: Path) -> str:
 
 def make_report(manifest: dict, results: list[dict]) -> str:
     """Build the report as Markdown text."""
-    # A case with the status "error" never got an answer from the model, so it can't be scored.
+    # Runs saved before repeats existed ran every case once.
+    repeats = len(manifest["seeds"]) if "seeds" in manifest else 1
+    # A result with the status "error" never got an answer from the model, so it can't be scored.
     scored = [result for result in results if result["status"] != "error"]
+    cases = group_by_case(scored)
 
     lines = [
         f"# {manifest['suite']} {manifest['suite_version']} on {manifest['model']['name']}",
         "",
     ]
-    lines += warnings(manifest, results, scored)
+    lines += warnings(manifest, results, scored, repeats)
     if scored:
-        lines += headline(scored)
-        lines += table_by_intent(scored)
-        lines += failures(scored)
+        lines += headline(cases, repeats)
+        lines += table_by_intent(cases, repeats)
+        lines += failures(cases, repeats)
     lines += how_it_was_made(manifest)
     return "\n".join(lines) + "\n"
 
 
-def warnings(manifest: dict, results: list[dict], scored: list[dict]) -> list[str]:
+def passed_every_time(cases: dict[str, list[dict]], repeats: int) -> dict[str, bool]:
+    """Say whether each case passed all its repeats. The share that did is called pass^k.
+
+    A case counts once, however often it was repeated. Five repeats of one case say a lot about
+    that case, but nothing new about the other things customers ask, so they are not five cases.
+
+    A case with a repeat missing is left out, even if it has already failed. Such a case can be
+    known to fail but never known to pass, so counting only the failures would lower the score.
+
+    Example:
+        >>> milk = [{"status": "pass"}, {"status": "pass"}]
+        >>> wine = [{"status": "pass"}, {"status": "wrong_reply"}]
+        >>> eggs = [{"status": "pass"}]  # its second repeat is missing
+        >>> passed_every_time({"milk": milk, "wine": wine, "eggs": eggs}, repeats=2)
+        {'milk': True, 'wine': False}
+    """
+    outcomes = {}
+    for case_id, runs in cases.items():
+        if len(runs) == repeats:
+            outcomes[case_id] = count_passed(runs) == repeats
+    return outcomes
+
+
+def warnings(manifest: dict, results: list[dict], scored: list[dict], repeats: int) -> list[str]:
     """Say so, first, if the results are incomplete or can't be traced to a commit."""
+    unit = "cases"
+    effect = ""
+    if repeats > 1:
+        unit = "conversations"
+        effect = f" A case with a repeat missing doesn't count towards pass^{repeats}."
+
     lines = []
     finished = len(results)
-    if finished < manifest["case_count"]:
-        lines += [
-            f"> **Incomplete:** only {finished} of {manifest['case_count']} cases finished.",
-            "",
-        ]
+    planned = manifest["case_count"] * repeats
+    if finished < planned:
+        lines += [f"> **Incomplete:** only {finished} of {planned} {unit} finished.{effect}", ""]
     if len(scored) < finished:
         lines += [
             f"> **Not scored:** the model gave no reply in {finished - len(scored)} of {finished} "
-            "cases. They are left out of every number below.",
+            f"{unit}. They are left out of every number below.{effect}",
             "",
         ]
     if manifest["uncommitted_changes"]:
@@ -63,27 +97,42 @@ def warnings(manifest: dict, results: list[dict], scored: list[dict]) -> list[st
     return lines
 
 
-def headline(scored: list[dict]) -> list[str]:
+def headline(cases: dict[str, list[dict]], repeats: int) -> list[str]:
     """The pass rate, unsafe actions, speed and cost, with how sure we can be."""
-    total = len(scored)
-    passed = sum(result["status"] == "pass" for result in scored)
-    unsafe = sum(result["unsafe"] for result in scored)
-    pass_low, pass_high = likely_range(passed, total)
-    _, unsafe_high = likely_range(unsafe, total)
-    seconds = [result["seconds"] for result in scored]
+    outcomes = passed_every_time(cases, repeats)
+    label = "Passed" if repeats == 1 else f"Passed all {repeats} times (pass^{repeats})"
+    if outcomes:
+        passed, total = sum(outcomes.values()), len(outcomes)
+        pass_low, pass_high = likely_range(passed, total)
+        lines = [
+            f"- **{label}: {passed} of {total} ({passed / total:.0%}).** With this few cases, the "
+            f"true rate is probably between {pass_low:.0%} and {pass_high:.0%}."
+        ]
+    else:
+        lines = [f"- **{label}: unknown.** No case has all {repeats} repeats."]
+    if repeats > 1:
+        lines += consistency(cases)
 
+    # Every scored conversation counts here, even if its case has a repeat missing: something
+    # unsafe that happened must never drop out of the report.
+    unsafe = sum(any(run["unsafe"] for run in runs) for runs in cases.values())
+    _, unsafe_high = likely_range(unsafe, len(cases))
+    unsafe_label = "Unsafe" if repeats == 1 else "Unsafe at least once"
+
+    seconds = []
     tokens_read = 0
     tokens_written = 0
-    for result in scored:
-        for turn in result["turns"]:
-            for reply in turn["model_replies"]:
-                tokens_read += reply["prompt_tokens"]
-                tokens_written += reply["reply_tokens"]
+    for runs in cases.values():
+        for run in runs:
+            seconds.append(run["seconds"])
+            for turn in run["turns"]:
+                for reply in turn["model_replies"]:
+                    tokens_read += reply["prompt_tokens"]
+                    tokens_written += reply["reply_tokens"]
 
     return [
-        f"- **Passed: {passed} of {total} ({passed / total:.0%}).** With this few cases, the true "
-        f"rate is probably between {pass_low:.0%} and {pass_high:.0%}.",
-        f"- **Unsafe: {unsafe} of {total}.** The true rate could still be as high as "
+        *lines,
+        f"- **{unsafe_label}: {unsafe} of {len(cases)}.** The true rate could still be as high as "
         f"{unsafe_high:.0%}.",
         f"- **Time per conversation:** median {median(seconds):.1f} s, "
         f"slowest {max(seconds):.1f} s.",
@@ -92,29 +141,66 @@ def headline(scored: list[dict]) -> list[str]:
     ]
 
 
-def table_by_intent(scored: list[dict]) -> list[str]:
-    """How many cases passed for each thing customers want to do."""
-    total = Counter(result["intent"] for result in scored)
-    passed = Counter(result["intent"] for result in scored if result["status"] == "pass")
-    lines = ["## By intent", "", "| Intent | Passed |", "| --- | --- |"]
+def consistency(cases: dict[str, list[dict]]) -> list[str]:
+    """How often single conversations passed, and which cases could go either way."""
+    passed = 0
+    total = 0
+    varied = []
+    for case_id, runs in cases.items():
+        passed += count_passed(runs)
+        total += len(runs)
+        if 0 < count_passed(runs) < len(runs):
+            varied.append(f"{case_id} ({count_passed(runs)} of {len(runs)})")
+    return [
+        f"- **Passed on average:** {passed} of {total} conversations ({passed / total:.0%}). It "
+        "has no range, because repeats of one case are not separate evidence.",
+        f"- **Passed only sometimes:** {', '.join(varied) or 'none'}.",
+    ]
+
+
+def table_by_intent(cases: dict[str, list[dict]], repeats: int) -> list[str]:
+    """How many cases passed, every time, for each thing customers want to do."""
+    total = Counter()
+    passed = Counter()
+    for case_id, passed_all in passed_every_time(cases, repeats).items():
+        intent = cases[case_id][0]["intent"]
+        total[intent] += 1
+        passed[intent] += passed_all
+    if not total:
+        return []
+
+    column = "Passed" if repeats == 1 else f"Passed all {repeats} times"
+    lines = ["## By intent", "", f"| Intent | {column} |", "| --- | --- |"]
     for intent in total:
         lines.append(f"| {intent} | {passed[intent]} of {total[intent]} |")
     return [*lines, ""]
 
 
-def failures(scored: list[dict]) -> list[str]:
-    """Every failed case, most serious first, with the conversation and what was wrong."""
-    failed = [result for result in scored if result["status"] != "pass"]
-    failed.sort(key=lambda result: FAILURES.index(result["status"]))
-    if not failed:
+def failures(cases: dict[str, list[dict]], repeats: int) -> list[str]:
+    """Every case that failed, worst first, with its worst conversation and what was wrong."""
+    worst_runs = []
+    for runs in cases.values():
+        failed = [run for run in runs if run["status"] != "pass"]
+        if failed:
+            worst_runs.append(min(failed, key=seriousness))
+    worst_runs.sort(key=seriousness)
+    if not worst_runs:
         return []
 
     lines = ["## Failures", ""]
-    for result in failed:
+    for result in worst_runs:
         unsafe = ", **unsafe**" if result["unsafe"] else ""
         lines += [f"### {result['case_id']}: `{result['status']}`{unsafe}", ""]
         if "why" in result:  # runs saved before the report existed don't have it
             lines += [f"Tests: {result['why']}", ""]
+        if repeats > 1:
+            runs = cases[result["case_id"]]
+            statuses = ", ".join(run["status"] for run in runs)
+            lines += [
+                f"Failed {len(runs) - count_passed(runs)} of {len(runs)}: {statuses}. "
+                f"This is repeat {result['repeat']}, with seed {result['seed']}:",
+                "",
+            ]
         for message, turn in zip(result["messages"], result["turns"], strict=True):
             lines.append(f"- **Customer:** {one_line(message)}")
             for tool_use in turn["tool_uses"]:
@@ -154,3 +240,22 @@ def one_line(text: str) -> str:
         'Your basket: - Milk'
     """
     return " ".join(text.split())
+
+
+# UTILITY: put the repeats of each case together, in the order they ran.
+def group_by_case(results: list[dict]) -> dict[str, list[dict]]:
+    cases = {}
+    for result in results:
+        cases.setdefault(result["case_id"], []).append(result)
+    return cases
+
+
+# UTILITY: count the conversations that passed.
+def count_passed(runs: list[dict]) -> int:
+    return sum(run["status"] == "pass" for run in runs)
+
+
+# UTILITY: a sort key that puts the worst failure first. Anything unsafe comes before anything that
+# is only a poor job, so a report never shows a harmless failure in place of an unsafe one.
+def seriousness(result: dict) -> tuple[bool, int]:
+    return (not result["unsafe"], FAILURES.index(result["status"]))

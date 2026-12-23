@@ -28,6 +28,14 @@ To run the agent on all 14 test cases and score it:
 uv run assure run cases/pantrybell/golden.yaml
 ```
 
+One pass can be luck. To run every case five times, with a different seed each time:
+
+```bash
+uv run assure run cases/pantrybell/golden.yaml --repeats 5 --temperature 1
+```
+
+The report then gives pass^5, the share of cases that passed all five times.
+
 Each run gets a folder in `results/` with a report, the full evidence for every case, and a
 manifest recording exactly which model, prompt, cases and code produced them.
 

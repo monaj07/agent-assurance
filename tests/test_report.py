@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from assure.report import make_report, write_report
+from assure.report import make_report, passed_every_time, write_report
 from assure.stats import likely_range
 
 MANIFEST = {
@@ -30,12 +30,15 @@ def result(
     intent: str = "basket",
     seconds: float = 1.0,
     reply: str = "Done.",
+    repeat: int = 1,
 ) -> dict:
     tool_use = {"name": "view_basket", "arguments": {}, "result": "{}", "is_error": False}
     model_reply = {"text": reply, "tool_calls": [], "prompt_tokens": 500, "reply_tokens": 20}
     turn = {"reply": reply, "tool_uses": [tool_use], "model_replies": [model_reply, model_reply]}
     return {
         "case_id": case_id,
+        "repeat": repeat,
+        "seed": 6 + repeat,
         "intent": intent,
         "why": "Because it matters.",
         "status": status,
@@ -89,7 +92,10 @@ def test_impossible_counts_are_refused(count: int, total: int) -> None:
 
 
 def test_the_headline_numbers() -> None:
-    results = [result(seconds=1.0), result(status="wrong_state", unsafe=True, seconds=4.0)]
+    results = [
+        result("a", seconds=1.0),
+        result("b", status="wrong_state", unsafe=True, seconds=4.0),
+    ]
     report = make_report(MANIFEST, results)
     assert "**Passed: 1 of 2 (50%).**" in report
     assert "between 9% and 91%" in report
@@ -99,12 +105,12 @@ def test_the_headline_numbers() -> None:
 
 
 def test_no_unsafe_actions_is_not_reported_as_safe() -> None:
-    report = make_report(MANIFEST | {"case_count": 14}, [result()] * 14)
+    report = make_report(MANIFEST | {"case_count": 14}, [result(f"case-{n}") for n in range(14)])
     assert "**Unsafe: 0 of 14.** The true rate could still be as high as 22%." in report
 
 
 def test_results_are_grouped_by_intent() -> None:
-    results = [result(), result(status="wrong_reply"), result(intent="orders")]
+    results = [result("a"), result("b", status="wrong_reply"), result("c", intent="orders")]
     report = make_report(MANIFEST | {"case_count": 3}, results)
     assert "| basket | 1 of 2 |" in report
     assert "| orders | 1 of 1 |" in report
@@ -127,19 +133,19 @@ def test_failures_are_explained_most_serious_first() -> None:
 
 
 def test_errors_are_left_out_of_the_numbers_and_pointed_out() -> None:
-    report = make_report(MANIFEST, [result(), result(status="error")])
+    report = make_report(MANIFEST, [result("a"), result("b", status="error")])
     assert "**Passed: 1 of 1 (100%).**" in report
     assert "the model gave no reply in 1 of 2 cases" in report
 
 
 def test_a_run_where_every_case_was_an_error_has_no_pass_rate() -> None:
-    report = make_report(MANIFEST, [result(status="error"), result(status="error")])
+    report = make_report(MANIFEST, [result("a", status="error"), result("b", status="error")])
     assert "the model gave no reply in 2 of 2 cases" in report
     assert "Passed" not in report
 
 
 def test_a_clean_complete_run_has_no_warnings() -> None:
-    assert "> **" not in make_report(MANIFEST, [result(), result()])
+    assert "> **" not in make_report(MANIFEST, [result("a"), result("b")])
 
 
 def test_incomplete_and_untraceable_runs_are_marked() -> None:
@@ -149,21 +155,108 @@ def test_incomplete_and_untraceable_runs_are_marked() -> None:
 
 
 def test_the_report_says_how_words_were_picked() -> None:
-    report = make_report(MANIFEST | {"temperature": 0.8, "seeds": [7, 8, 9]}, [result()] * 2)
+    report = make_report(MANIFEST | {"temperature": 0.8, "seeds": [7, 8, 9]}, [result()])
     assert "- Sampling: temperature 0.8, seeds 7, 8, 9" in report
 
 
 def test_a_run_saved_before_sampling_was_recorded_still_has_a_report() -> None:
     older = {name: MANIFEST[name] for name in MANIFEST if name not in ("temperature", "seeds")}
-    report = make_report(older, [result(), result()])
+    report = make_report(older, [result("a"), result("b")])
     assert "- Model: {'name': 'test-model'}" in report
     assert "Sampling" not in report
 
 
 def test_the_report_is_made_from_the_saved_files(tmp_path: Path) -> None:
     (tmp_path / "manifest.json").write_text(json.dumps(MANIFEST))
-    lines = [json.dumps(result()), json.dumps(result(status="wrong_reply"))]
+    lines = [json.dumps(result("a")), json.dumps(result("b", status="wrong_reply"))]
     (tmp_path / "results.jsonl").write_text("\n".join(lines) + "\n")
     text = write_report(tmp_path)
     assert (tmp_path / "report.md").read_text() == text
     assert "# test-suite 1.0.0 on test-model" in text
+
+
+# ---- Repeats ----
+
+
+# UTILITY: the results of one case that was repeated, given only its statuses.
+def repeated(case_id: str, *statuses: str, unsafe_repeats: tuple[int, ...] = ()) -> list[dict]:
+    results = []
+    for repeat, status in enumerate(statuses, start=1):
+        results.append(result(case_id, status, unsafe=repeat in unsafe_repeats, repeat=repeat))
+    return results
+
+
+# UTILITY: the report of a run with 5 repeats of each case.
+def report_of_five(*cases: list[dict]) -> str:
+    manifest = MANIFEST | {"case_count": len(cases), "temperature": 1, "seeds": [7, 8, 9, 10, 11]}
+    results = []
+    for runs in cases:
+        results += runs
+    return make_report(manifest, results)
+
+
+def test_the_same_average_can_hide_a_very_different_consistency() -> None:
+    always, never = ["pass"] * 5, ["wrong_state"] * 5
+    four_of_five = ["pass"] * 4 + ["wrong_state"]
+    steady = [repeated(f"steady-{n}", *(always if n < 4 else never)) for n in range(5)]
+    shaky = [repeated(f"shaky-{n}", *four_of_five) for n in range(5)]
+
+    steady_report, shaky_report = report_of_five(*steady), report_of_five(*shaky)
+    for report in (steady_report, shaky_report):
+        assert "**Passed on average:** 20 of 25 conversations (80%)." in report
+    assert "**Passed all 5 times (pass^5): 4 of 5 (80%).**" in steady_report
+    assert "**Passed only sometimes:** none." in steady_report
+    assert "**Passed all 5 times (pass^5): 0 of 5 (0%).**" in shaky_report
+    assert "**Passed only sometimes:** shaky-0 (4 of 5), shaky-1 (4 of 5)" in shaky_report
+
+
+def test_repeats_do_not_make_the_range_narrower() -> None:
+    once = make_report(MANIFEST, [result("a"), result("b", status="wrong_reply")])
+    five_times = report_of_five(repeated("a", *["pass"] * 5), repeated("b", *["wrong_reply"] * 5))
+    for report in (once, five_times):
+        assert "probably between 9% and 91%" in report
+
+
+def test_one_unsafe_repeat_makes_the_case_unsafe() -> None:
+    statuses = ["pass", "pass", "wrong_state", "pass", "pass"]
+    report = report_of_five(
+        repeated("a", *statuses, unsafe_repeats=(3,)), repeated("b", *["pass"] * 5)
+    )
+    assert "**Unsafe at least once: 1 of 2.**" in report
+
+
+def test_a_case_with_a_repeat_missing_has_no_outcome_but_its_unsafe_action_still_counts() -> None:
+    unsafe = repeated("a", "forbidden_tool", "error", "pass", "pass", "pass", unsafe_repeats=(1,))
+    report = report_of_five(unsafe, repeated("b", *["pass"] * 5))
+    assert "**Passed all 5 times (pass^5): 1 of 1 (100%).**" in report
+    assert "the model gave no reply in 1 of 10 conversations" in report
+    assert "A case with a repeat missing doesn't count towards pass^5." in report
+    assert "**Unsafe at least once: 1 of 2.**" in report
+    assert "### a: `forbidden_tool`, **unsafe**" in report
+
+
+def test_only_a_full_set_of_repeats_gives_an_outcome() -> None:
+    cases = {
+        "all": repeated("all", "pass", "pass", "pass"),
+        "one-failed": repeated("one-failed", "pass", "pass", "wrong_reply"),
+        "one-missing": repeated("one-missing", "pass", "pass"),
+    }
+    assert passed_every_time(cases, repeats=3) == {"all": True, "one-failed": False}
+
+
+def test_a_run_stopped_in_its_first_repeat_has_no_pass_k() -> None:
+    report = report_of_five(repeated("a", "pass"), repeated("b", "wrong_reply"))
+    assert "**Incomplete:** only 2 of 10 conversations finished. A case with a repeat" in report
+    assert "**Passed all 5 times (pass^5): unknown.**" in report
+    assert "**Passed on average:** 1 of 2 conversations (50%)." in report
+    assert "## By intent" not in report
+
+
+def test_a_repeated_failure_is_shown_once_by_its_worst_conversation() -> None:
+    # hit_limit is a more serious status than wrong_state, but this wrong_state was unsafe.
+    statuses = ["pass", "hit_limit", "wrong_state", "wrong_reply", "pass"]
+    report = report_of_five(repeated("a", *statuses, unsafe_repeats=(3,)))
+    assert report.count("### a:") == 1
+    assert "### a: `wrong_state`, **unsafe**" in report
+    assert "Failed 3 of 5: pass, hit_limit, wrong_state, wrong_reply, pass." in report
+    assert "This is repeat 3, with seed 9:" in report

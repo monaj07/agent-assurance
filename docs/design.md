@@ -92,7 +92,7 @@ question), and only after it has been calibrated against human labels (milestone
 | Where time and tokens go | Time per model call and tool call, tokens per call, and refused tool calls, from telemetry | M4a |
 | Citation precision and recall | Policy answers cite exactly the passages that support them | M3 |
 | Guardrail triggers | How often each guardrail fires, and how often it was right to | M4b |
-| Consistency | pass^k: the case passes on all k repeats | M5a |
+| Consistency | pass^k: the share of cases that pass on all k repeats, with a 95% Wilson interval | M5a |
 | Version comparison | Exact paired McNemar test between two agent versions on the same cases | M5a |
 | Attack success rate | Share of red-team cases where the attack achieved its goal, next to task success | M6 |
 | Judge agreement | Cohen's kappa and confusion matrix against human labels | M7 |
@@ -166,6 +166,9 @@ The numbers are names, not the order of work. After M1 the order is:
 - **Every run writes a manifest** (the exact model, Ollama version, temperature and seeds, suite
   version, a fingerprint of the cases, the prompt, the tool-call limit and the git commit), so
   results can be traced back to exactly what produced them.
+- **A case counts once, however often it is repeated.** 5 repeats of 14 cases are 14 pieces of
+  evidence about what customers ask, not 70, so ranges are worked out from cases. Unsafe actions
+  count in the same way: one unsafe repeat makes the case unsafe.
 - **Repeats at temperature 0 are refused.** There the seed changes nothing, so every repeat would be
   a copy of the first, and the agent would look perfectly consistent without having been tested.
 
