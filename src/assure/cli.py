@@ -12,6 +12,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
+from assure import telemetry
 from assure.cases import Suite, check_suite, choose_cases, load_suite
 from assure.chat import chat
 from assure.compare import compare_runs
@@ -33,6 +34,12 @@ def main() -> None:
     chat_command.add_argument(
         "--world", type=Path, help="a world to use and keep; without it, a new one is thrown away"
     )
+    chat_command.add_argument(
+        "--trace-text",
+        action="store_true",
+        help="also save what is said, to debug it; may hold personal data, so keep it private",
+    )
+    chat_command.add_argument("--results", type=Path, default=Path("results"), help="where to save")
 
     check_command = commands.add_parser("check", help="look for mistakes in a file of cases")
     check_command.add_argument("suite", type=Path, help="such as cases/pantrybell/golden.yaml")
@@ -87,10 +94,15 @@ def start_chat(args: argparse.Namespace) -> None:
             sys.exit(str(problem))
 
         print(f"Signed in as {args.customer}, talking to {args.model}. Press Enter to stop.")
-        try:
-            asyncio.run(chat(target, OllamaModel(args.model), world_path, args.customer))
-        except KeyboardInterrupt:  # Ctrl-C while the model was working
-            print("\nStopped.")
+        traces = name_folder(args.results, f"chat_{args.model}") / "traces.jsonl"
+        with telemetry.save_spans(traces, text=args.trace_text):
+            try:
+                asyncio.run(chat(target, OllamaModel(args.model), world_path, args.customer))
+            except KeyboardInterrupt:  # Ctrl-C while the model was working
+                print("\nStopped.")
+            if telemetry.file_in_use() is not None:
+                contents = "with what was said" if args.trace_text else "without what was said"
+                print(f"\nTraces saved in {traces}, {contents}")
 
 
 def start_check(args: argparse.Namespace) -> None:
@@ -110,8 +122,7 @@ def start_run(args: argparse.Namespace) -> None:
     except ValueError as problem:
         sys.exit(str(problem))
 
-    model_label = args.model.replace("/", "-").replace(":", "-")
-    folder = args.results / f"{datetime.now():%Y%m%d-%H%M%S}_{model_label}"
+    folder = name_folder(args.results, args.model)
     times = f", {args.repeats} times each," if args.repeats > 1 else ""
     print(f"Running {len(suite.cases)} cases{times} on {args.model}")
     run = run_suite(
@@ -146,6 +157,12 @@ def start_compare(args: argparse.Namespace) -> None:
         print(compare_runs(args.baseline, args.candidate))
     except ValueError as problem:
         sys.exit(str(problem))
+
+
+# UTILITY: a new folder's name, such as results/20261227-143000_qwen3.5-9b.
+def name_folder(results: Path, label: str) -> Path:
+    safe_label = label.replace("/", "-").replace(":", "-")
+    return results / f"{datetime.now():%Y%m%d-%H%M%S}_{safe_label}"
 
 
 # UTILITY: stop with one line if a folder doesn't hold a saved run.

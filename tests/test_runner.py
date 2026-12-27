@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import read_spans
 from mcp.server.mcpserver import MCPServer
 from opentelemetry.sdk.trace.export import SpanExportResult
 
@@ -252,26 +253,6 @@ def test_a_plan_just_inside_the_rules_is_accepted(repeats: int, temperature: flo
 # ---- Traces ----
 
 
-# UTILITY: the spans in a saved file, each with its attributes as a plain dictionary.
-def read_spans(folder: Path) -> list[dict]:
-    spans = []
-    for line in (folder / "traces.jsonl").read_text().splitlines():
-        for resource in json.loads(line)["resourceSpans"]:
-            service = read_facts(resource["resource"])["service.name"]
-            for scope in resource["scopeSpans"]:
-                for span in scope["spans"]:
-                    spans.append(span | {"facts": read_facts(span), "service": service})
-    return spans
-
-
-# UTILITY: a list like [{"key": "a", "value": {"stringValue": "b"}}] as {"a": "b"}.
-def read_facts(described: dict) -> dict:
-    facts = {}
-    for fact in described.get("attributes", []):
-        facts[fact["key"]] = next(iter(fact["value"].values()))
-    return facts
-
-
 async def test_every_result_names_its_own_unbroken_trace(tmp_path: Path) -> None:
     suite = choose_cases(SUITE, ["basket-view-001", "product-price-001"])
     replies = [*PERFECT_AGENT["basket-view-001"], say("No idea.")]
@@ -279,7 +260,7 @@ async def test_every_result_names_its_own_unbroken_trace(tmp_path: Path) -> None
         suite, TARGET, ScriptedModel(replies * 2), tmp_path / "run", repeats=2, temperature=1
     )
 
-    spans = read_spans(tmp_path / "run")
+    spans = read_spans(tmp_path / "run" / "traces.jsonl")
     assert len({result.trace_id for result in results}) == 4
     assert {span["traceId"] for span in spans} == {result.trace_id for result in results}
     for result in results:
@@ -303,7 +284,9 @@ async def test_two_runs_in_one_process_keep_their_traces_apart(tmp_path: Path) -
     for name in ["first", "second"]:
         model = ScriptedModel(PERFECT_AGENT["basket-view-001"])
         [result] = await run_suite(suite, TARGET, model, tmp_path / name)
-        assert {span["traceId"] for span in read_spans(tmp_path / name)} == {result.trace_id}
+        assert {span["traceId"] for span in read_spans(tmp_path / name / "traces.jsonl")} == {
+            result.trace_id
+        }
 
 
 async def test_saved_traces_hold_no_text_from_the_conversation(tmp_path: Path) -> None:
@@ -328,7 +311,7 @@ async def test_the_shop_joins_the_trace_from_its_own_process(tmp_path: Path) -> 
     # The real Pantrybell target, which starts the shop as a separate process.
     [result] = await run_suite(suite, pantrybell, model, tmp_path / "run")
 
-    spans = read_spans(tmp_path / "run")
+    spans = read_spans(tmp_path / "run" / "traces.jsonl")
     by_id = {span["spanId"]: span for span in spans}
     assert {span["traceId"] for span in spans} == {result.trace_id}
     assert {span["service"] for span in spans} == {"assure", "pantrybell"}

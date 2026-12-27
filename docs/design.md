@@ -115,9 +115,12 @@ answer. Each conversation is one OpenTelemetry trace, made of nested spans:
   already passes the trace along with each call, so the shop's spans join the agent's trace.
 - **Every result names its trace,** so a failure in the report leads to exactly what happened.
 - **Message text is left out by default:** no customer messages, replies or tool arguments. Real
-  conversations hold personal data. An option turns text on for debugging on one's own computer.
-- **Saved with the run, viewable anywhere.** Traces go into the run's folder, so nothing else needs
-  to be running. The same data can be sent to any viewer that accepts OpenTelemetry's protocol.
+  conversations hold personal data. `assure chat --trace-text` turns text on for one chat, for
+  debugging on one's own computer. Runs have no such option, because their results file already
+  holds the conversation as evidence.
+- **Saved with the run, viewable anywhere.** Traces go into the run's folder, and each chat has a
+  folder of its own, so nothing else needs to be running. The same data can be sent to any viewer
+  that accepts OpenTelemetry's protocol.
 - **Telemetry never changes a score.** Scoring keeps its own evidence, and a telemetry fault can't
   fail a case or stop a run.
 - **Standard names.** Spans follow OpenTelemetry's conventions for generative AI. Those are still

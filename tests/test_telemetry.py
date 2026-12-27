@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import pytest
+from conftest import read_spans
 from mcp import Client
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -155,3 +157,77 @@ def assert_absent(saved: InMemorySpanExporter, text: str) -> None:
     assert spans
     for span in spans:
         assert text not in span.to_json()
+
+
+async def test_work_that_is_stopped_halfway_is_marked_as_failed(
+    saved: InMemorySpanExporter, client: Client
+) -> None:
+    class SlowModel(ScriptedModel):
+        async def chat(
+            self, messages: list[dict], tools: list[dict], sampling: Sampling
+        ) -> ModelReply:
+            started.set()
+            await asyncio.sleep(60)
+
+    started = asyncio.Event()
+    waiting = asyncio.create_task(Agent(SlowModel([]), client, "Be helpful.").respond("Hi"))
+    await started.wait()
+    waiting.cancel()  # what Ctrl-C does
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    for name in ["chat", "invoke_agent"]:
+        assert named(saved, name)[0].attributes["error.type"] == "CancelledError"
+
+
+# ---- Text, when it is asked for ----
+
+
+async def test_text_is_recorded_where_it_was_said(
+    saved: InMemorySpanExporter, client: Client
+) -> None:
+    telemetry.set_up().text = True
+    model = ScriptedModel(
+        [scripted_reply("Let me see.", [ADD_AVOCADO]), scripted_reply("Sorry, none left.")]
+    )
+    await Agent(model, client, "Be helpful.").respond("Add an avocado")
+
+    [turn] = named(saved, "invoke_agent")
+    asked, answered = named(saved, "chat")
+    [tool_call] = named(saved, "execute_tool")
+    # The SDK stores lists as tuples.
+    assert turn.attributes["gen_ai.input.messages"] == (
+        {"role": "user", "parts": ({"type": "text", "content": "Add an avocado"},)},
+    )
+    arguments = {"product_id": "P1018", "quantity": 1}
+    assert asked.attributes["gen_ai.output.messages"][0]["parts"] == (
+        {"type": "text", "content": "Let me see."},
+        {"type": "tool_call", "name": "add_to_basket", "arguments": arguments},
+    )
+    assert answered.attributes["gen_ai.output.messages"][0]["parts"] == (
+        {"type": "text", "content": "Sorry, none left."},
+    )
+    assert tool_call.attributes["gen_ai.tool.call.arguments"] == arguments
+    assert "out of stock" in tool_call.attributes["gen_ai.tool.call.result"]
+
+
+async def test_asking_for_text_once_does_not_leave_it_on(client: Client, tmp_path: Path) -> None:
+    async def talk() -> None:
+        await Agent(ScriptedModel([scripted_reply("SECRET")]), client, "Hi.").respond("SECRET")
+
+    a_file = tmp_path / "a-file"
+    a_file.write_text("")
+    with telemetry.save_spans(tmp_path / "with.jsonl", text=True):
+        await talk()
+    assert not telemetry.set_up().text  # off again as soon as the chat is over
+    with telemetry.save_spans(tmp_path / "without.jsonl"):
+        await talk()
+    with telemetry.save_spans(a_file / "traces.jsonl", text=True):  # can't be opened
+        await talk()
+        assert not telemetry.set_up().text
+    with telemetry.save_spans(tmp_path / "after-a-fault.jsonl"):
+        await talk()
+
+    assert (tmp_path / "with.jsonl").read_text().count("SECRET") == 2  # the message and the reply
+    for name in ["without.jsonl", "after-a-fault.jsonl"]:
+        assert read_spans(tmp_path / name)
+        assert "SECRET" not in (tmp_path / name).read_text()

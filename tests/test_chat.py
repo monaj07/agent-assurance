@@ -5,8 +5,10 @@ import signal
 from pathlib import Path
 
 import pytest
+from conftest import read_spans
 
 import assure
+from assure import telemetry
 from assure.agent import MAX_TOOL_CALLS
 from assure.chat import chat, read_message
 from assure.llm import ModelError, ModelReply, Sampling, ScriptedModel, ToolCall, scripted_reply
@@ -82,6 +84,25 @@ async def test_an_unreachable_model_ends_the_chat_with_the_reason(
     type_messages(monkeypatch, "Hi")
     await chat(load_target("pantrybell"), BrokenModel([]), world, "C001")
     assert "No reply from Ollama" in capsys.readouterr().out
+
+
+async def test_a_chat_is_one_trace_with_a_turn_for_each_message(
+    world: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    type_messages(monkeypatch, "Add milk", "Thanks")
+    model = ScriptedModel(
+        [scripted_reply(tool_calls=[ADD_MILK]), scripted_reply("Added."), scripted_reply("Bye!")]
+    )
+    with telemetry.save_spans(tmp_path / "traces.jsonl"):
+        await chat(load_target("pantrybell"), model, world, "C001")
+
+    spans = read_spans(tmp_path / "traces.jsonl")
+    assert len({span["traceId"] for span in spans}) == 1
+    assert {span["service"] for span in spans} == {"assure", "pantrybell"}  # the shop joined it
+    [root] = [span for span in spans if not span.get("parentSpanId")]
+    assert root["name"] == "conversation"
+    turns = [span for span in spans if span["name"] == "invoke_agent"]
+    assert [turn["parentSpanId"] for turn in turns] == [root["spanId"]] * 2
 
 
 def test_ctrl_c_at_the_prompt_stops_at_once(monkeypatch: pytest.MonkeyPatch) -> None:

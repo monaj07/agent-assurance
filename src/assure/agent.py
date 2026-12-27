@@ -83,6 +83,7 @@ class Agent:
         A ModelError is not caught here: it means the setup failed, not the agent.
         """
         with telemetry.turn_span() as span:
+            telemetry.record_customer_message(span, customer_message)
             turn = await self._answer(customer_message)
             telemetry.record_turn(span, len(turn.tool_uses), turn.hit_limit)
         return turn
@@ -118,6 +119,7 @@ class Agent:
         with telemetry.model_span(self.model.provider, self.model.name) as span:
             reply = await self.model.chat(self.messages, tools, self.sampling)
             telemetry.record_tokens(span, reply.prompt_tokens, reply.reply_tokens)
+            telemetry.record_reply(span, reply)
         return reply
 
     # UTILITY: call one tool through MCP, inside a span, and record what came back.
@@ -126,8 +128,9 @@ class Agent:
             result = await self.client.call_tool(call.name, call.arguments)
             if result.is_error:
                 telemetry.mark_failed(span, telemetry.TOOL_ERROR)
-        text = ""
-        for block in result.content:  # MCP can also return images; this agent reads only text
-            if block.type == "text":
-                text += block.text
+            text = ""
+            for block in result.content:  # MCP can also return images; this agent reads only text
+                if block.type == "text":
+                    text += block.text
+            telemetry.record_tool_text(span, call.arguments, text)
         return ToolUse(call.name, call.arguments, text, bool(result.is_error))

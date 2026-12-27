@@ -22,6 +22,10 @@ uv run assure chat
 This signs you in as a fictional customer in a new world. After each reply it shows the tools the
 agent used and what really changed, read from the database rather than from the agent's words.
 
+Each chat gets a folder in `results/` with its traces: what the agent did and how long each step
+took, but not what was said. To debug a chat, add `--trace-text` to save that as well. The file may
+then hold personal data, so keep it on your own computer.
+
 To run the agent on all 14 test cases and score it:
 
 ```bash

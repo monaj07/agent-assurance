@@ -4,8 +4,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import read_spans
 
 from assure import cli
+from assure.llm import ModelReply, ScriptedModel, ToolCall, scripted_reply
 
 GOLDEN = str(Path(__file__).parent.parent / "cases" / "pantrybell" / "golden.yaml")
 
@@ -54,3 +56,55 @@ def test_comparing_a_folder_without_a_run_ends_with_one_line(
     monkeypatch.setattr(sys, "argv", ["assure", "compare", str(tmp_path), str(tmp_path)])
     with pytest.raises(SystemExit, match="there is no saved run in"):
         cli.main()
+
+
+# ---- assure chat ----
+
+
+# UTILITY: type an `assure chat` command and one message, to a model with prepared replies.
+def type_chat(monkeypatch: pytest.MonkeyPatch, message: str, *options: str) -> None:
+    search = ToolCall("search_products", {"query": "SECRET QUERY"})
+    replies: list[ModelReply] = [
+        scripted_reply(tool_calls=[search]),
+        scripted_reply("SECRET REPLY"),
+    ]
+    waiting = [message, ""]
+    monkeypatch.setattr(cli, "OllamaModel", lambda name: ScriptedModel(replies))
+    monkeypatch.setattr("builtins.input", lambda prompt: waiting.pop(0))
+    monkeypatch.setattr(sys, "argv", ["assure", "chat", *options])
+    cli.main()
+
+
+def test_a_chat_saves_its_traces_without_text_unless_asked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    type_chat(monkeypatch, "SECRET MESSAGE", "--results", str(tmp_path / "results"))
+    [traces] = (tmp_path / "results").glob("*_chat_qwen3.5-9b/traces.jsonl")
+    assert read_spans(traces)
+    assert "SECRET" not in traces.read_text()
+    assert f"Traces saved in {traces}, without what was said" in capsys.readouterr().out
+
+
+def test_a_chat_saves_what_was_said_if_asked_but_never_in_the_shops_spans(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    type_chat(monkeypatch, "SECRET MESSAGE", "--trace-text", "--results", str(tmp_path))
+    [traces] = tmp_path.glob("*/traces.jsonl")
+    for said in ["SECRET MESSAGE", "SECRET QUERY", "SECRET REPLY"]:
+        assert said in traces.read_text()
+    shop_spans = [span for span in read_spans(traces) if span["service"] == "pantrybell"]
+    assert shop_spans
+    assert "SECRET" not in str(shop_spans)
+    assert "with what was said" in capsys.readouterr().out
+
+
+def test_a_chat_goes_on_if_its_traces_cannot_be_saved(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    a_file = tmp_path / "results"
+    a_file.write_text("")
+    type_chat(monkeypatch, "Hello", "--results", str(a_file))
+    shown = capsys.readouterr()
+    assert "Agent: SECRET REPLY" in shown.out
+    assert "Traces saved" not in shown.out
+    assert shown.err.count("Telemetry stopped") == 1

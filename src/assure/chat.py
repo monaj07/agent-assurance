@@ -12,6 +12,7 @@ from types import ModuleType
 
 from mcp import Client
 
+from assure import telemetry
 from assure.agent import MAX_TOOL_CALLS, Agent, Turn
 from assure.llm import ModelError, OllamaModel, ScriptedModel
 
@@ -19,23 +20,28 @@ from assure.llm import ModelError, OllamaModel, ScriptedModel
 async def chat(
     target: ModuleType, model: OllamaModel | ScriptedModel, world_path: Path, customer_id: str
 ) -> None:
-    """Hold one conversation, until the customer types nothing or the model can't be reached."""
-    async with Client(target.server_command(world_path, customer_id)) as client:
-        agent = Agent(model, client, target.SYSTEM_PROMPT)
-        while True:
-            message = read_message()
-            if message == "":
-                return
+    """Hold one conversation, until the customer types nothing or the model can't be reached.
 
-            before = target.snapshot(world_path, customer_id)
-            try:
-                turn = await agent.respond(message)
-            except ModelError as error:
-                print(f"\n{error}")
-                return
-            after = target.snapshot(world_path, customer_id)
-            print_turn(turn)
-            print_changes(before, after)
+    The whole chat is one trace.
+    """
+    server = target.server_command(world_path, customer_id, telemetry.file_in_use())
+    with telemetry.chat_span():
+        async with Client(server) as client:
+            agent = Agent(model, client, target.SYSTEM_PROMPT)
+            while True:
+                message = read_message()
+                if message == "":
+                    return
+
+                before = target.snapshot(world_path, customer_id)
+                try:
+                    turn = await agent.respond(message)
+                except ModelError as error:
+                    print(f"\n{error}")
+                    return
+                after = target.snapshot(world_path, customer_id)
+                print_turn(turn)
+                print_changes(before, after)
 
 
 # UTILITY: ask for the next message. Enter on an empty line, Ctrl-D and Ctrl-C all mean "stop".
