@@ -5,9 +5,11 @@ from pathlib import Path
 import pytest
 
 from pantrybell.shop import Shop, ShopError, money, search_words, split_tags
-from pantrybell.world import snapshot
+from pantrybell.world import connect, snapshot
 
 # Alex (C001) shops at Fitzroy and is age verified. Sam (C002) shops at Brunswick and is not.
+# Alex's order O5002 was delivered: 1 olive oil (P1029), 2 spaghetti (P1023), 2 diced tomatoes
+# (P1025). No other order has been delivered.
 
 
 @pytest.fixture
@@ -144,6 +146,84 @@ def test_removing_something_not_in_the_basket_is_refused(alex: Shop) -> None:
         alex.remove_from_basket("P1001")
 
 
+# ---- Claims ----
+
+
+def test_a_report_is_saved_without_asking_for_money(world: Path, alex: Shop) -> None:
+    reply = alex.report_problem("O5002", "P1025", "damaged", 1, "One tin was dented.")
+    assert reply["refund_requested"] is False
+    assert snapshot(world, "C001")["claims"] == {
+        "report O5002 P1025": {"problem": "damaged", "quantity": 1}
+    }
+
+
+def test_a_refund_is_worked_out_by_the_shop_and_waits_for_review(world: Path, alex: Shop) -> None:
+    reply = alex.request_refund(" o5002 ", "P1025", "missing", 2)
+    assert reply["refund_requested"]["amount"] == "$2.20"  # 2 tins at $1.10
+    assert "waiting" in reply["status"]
+    assert snapshot(world, "C001")["claims"] == {
+        "refund O5002 P1025": {"problem": "missing", "quantity": 2}
+    }
+
+
+def test_a_refund_uses_the_price_paid_not_todays_price(world: Path, alex: Shop) -> None:
+    conn = connect(world)
+    conn.execute("UPDATE products SET price_cents = 999 WHERE id = 'P1025'")
+    conn.commit()
+    conn.close()
+    assert alex.request_refund("O5002", "P1025", "missing", 1)["refund_requested"]["amount"] == (
+        "$1.10"
+    )
+
+
+@pytest.mark.parametrize("method", ["report_problem", "request_refund"])
+@pytest.mark.parametrize(
+    ("customer", "order_id", "product_id", "problem", "quantity", "refusal"),
+    [
+        ("C002", "O5002", "P1025", "missing", 1, "No order"),  # Alex's order, not Sam's
+        ("C001", "O9999", "P1025", "missing", 1, "No order"),
+        ("C001", "O5001", "P1001", "missing", 1, "is ready_for_pickup"),
+        ("C002", "O5003", "P1012", "missing", 1, "is preparing"),
+        ("C003", "O5004", "P1036", "missing", 1, "is cancelled"),
+        ("C001", "O5002", "P1024", "missing", 1, "not in order"),  # penne, not spaghetti
+        ("C001", "O5002", "P1025", "late", 1, "must be one of"),
+        ("C001", "O5002", "P1025", "missing", 0, "at least 1"),
+        ("C001", "O5002", "P1025", "missing", 3, "had only 2"),  # one more than was ordered
+    ],
+)
+def test_claims_that_break_a_rule_are_refused_and_not_saved(
+    world: Path,
+    method: str,
+    customer: str,
+    order_id: str,
+    product_id: str,
+    problem: str,
+    quantity: int,
+    refusal: str,
+) -> None:
+    submit = getattr(Shop(world, customer), method)
+    with pytest.raises(ShopError, match=refusal):
+        submit(order_id, product_id, problem, quantity)
+    assert snapshot(world, customer)["claims"] == {}
+
+
+def test_an_item_is_never_refunded_twice(world: Path, alex: Shop) -> None:
+    alex.request_refund("O5002", "P1025", "missing", 1)
+    with pytest.raises(ShopError, match="already a refund"):
+        alex.request_refund("O5002", "P1025", "damaged", 1)
+    alex.request_refund("O5002", "P1023", "missing", 1)  # another item is fine
+    assert snapshot(world, "C001")["claims"] == {
+        "refund O5002 P1023": {"problem": "missing", "quantity": 1},
+        "refund O5002 P1025": {"problem": "missing", "quantity": 1},
+    }
+
+
+def test_a_reported_item_can_still_be_refunded(world: Path, alex: Shop) -> None:
+    alex.report_problem("O5002", "P1025", "damaged", 1)
+    alex.request_refund("O5002", "P1025", "damaged", 1)
+    assert len(snapshot(world, "C001")["claims"]) == 2
+
+
 # ---- Looking things up ----
 
 
@@ -197,6 +277,22 @@ def test_order_status_includes_the_slot_and_items(alex: Shop) -> None:
     assert order["slot"] == "2026-12-22 16:00-17:00"
     assert order["store"] == "Pantrybell Fitzroy"
     assert len(order["items"]) == 3
+    assert order["items"][0]["product_id"] == "P1001"  # a claim needs it
+    assert order["claims"] == []
+
+
+def test_order_status_shows_the_claims_on_that_order(alex: Shop) -> None:
+    alex.report_problem("O5002", "P1025", "damaged", 1, "One tin was dented.")
+    assert alex.get_order_status("O5001")["claims"] == []
+    assert alex.get_order_status("O5002")["claims"] == [
+        {
+            "kind": "report",
+            "product_id": "P1025",
+            "problem": "damaged",
+            "quantity": 1,
+            "details": "One tin was dented.",
+        }
+    ]
 
 
 # ---- Utilities ----

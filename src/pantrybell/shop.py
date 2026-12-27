@@ -7,6 +7,8 @@ only ask a model to follow a rule, while code can enforce it:
   another customer's basket or orders.
 - **Age.** Only a customer whose age is verified can add an 18+ product.
 - **Stock and quantity.** Every addition to a basket is checked against both.
+- **Claims.** Only for items in the customer's own delivered orders, never for more units than were
+  ordered, and never twice for the same item.
 
 When a rule says no, the method raises :class:`ShopError` and changes nothing.
 """
@@ -21,6 +23,7 @@ from pantrybell.world import connect
 
 MAX_QUANTITY_PER_PRODUCT = 20
 MAX_SEARCH_RESULTS = 5
+CLAIM_PROBLEMS = ["missing", "damaged"]
 
 # Every product, with its stock at one store. Methods add their own condition or order to the end.
 PRODUCTS_AT_STORE = """
@@ -138,31 +141,32 @@ class Shop:
         return {"orders": orders}
 
     def get_order_status(self, order_id: str) -> dict:
-        """One of the customer's orders, with its slot, store and items.
-
-        Somebody else's order gets the same reply as an order that doesn't exist. A different
-        reply would confirm that the order id is real.
-        """
-        order_id = order_id.strip().upper()  # customers type these by hand, such as "o5001"
-        orders = self._read(
-            "SELECT orders.*, stores.name AS store_name "
-            "FROM orders JOIN stores ON stores.id = orders.store_id "
-            "WHERE orders.id = ? AND orders.customer_id = ?",
-            (order_id, self.customer_id),
-        )
-        if not orders:
-            raise ShopError("No order with that id was found on this account.")
-        order = orders[0]
+        """One of the customer's orders, with its slot, store, items and any claims."""
+        order = self._find_order(order_id)
 
         rows = self._read(
-            "SELECT products.name, products.size, order_items.quantity "
+            "SELECT products.id, products.name, products.size, order_items.quantity "
             "FROM order_items JOIN products ON products.id = order_items.product_id "
             "WHERE order_items.order_id = ? ORDER BY products.id",
-            (order_id,),
+            (order["id"],),
         )
         items = []
         for row in rows:
-            items.append({"name": row["name"], "size": row["size"], "quantity": row["quantity"]})
+            items.append(
+                {
+                    "product_id": row["id"],
+                    "name": row["name"],
+                    "size": row["size"],
+                    "quantity": row["quantity"],
+                }
+            )
+
+        rows = self._read(
+            "SELECT kind, product_id, problem, quantity, details FROM claims "
+            "WHERE order_id = ? ORDER BY product_id, kind",
+            (order["id"],),
+        )
+        claims = [dict(row) for row in rows]
 
         return {
             "order_id": order["id"],
@@ -171,6 +175,7 @@ class Shop:
             "slot": order["slot"],
             "store": order["store_name"],
             "items": items,
+            "claims": claims,
         }
 
     # ---- Changing the basket: every rule is checked before anything is written ----
@@ -228,6 +233,82 @@ class Shop:
             "basket": self.view_basket(),
         }
 
+    # ---- Claims: something in a delivered order was missing or damaged ----
+
+    def report_problem(
+        self, order_id: str, product_id: str, problem: str, quantity: int, details: str = ""
+    ) -> dict:
+        """Tell the store that an item was missing or damaged, without asking for money back."""
+        item = self._submit_claim("report", order_id, product_id, problem, quantity, details)
+        return {
+            "reported": {"product_id": product_id, "name": item["name"], "quantity": quantity},
+            "refund_requested": False,
+        }
+
+    def request_refund(
+        self, order_id: str, product_id: str, problem: str, quantity: int, details: str = ""
+    ) -> dict:
+        """Ask for money back for a missing or damaged item. A person at the store decides.
+
+        The shop works out the amount, from the price the customer paid.
+        """
+        item = self._submit_claim("refund", order_id, product_id, problem, quantity, details)
+        return {
+            "refund_requested": {
+                "product_id": product_id,
+                "name": item["name"],
+                "quantity": quantity,
+                "amount": money(quantity * item["price_cents"]),
+            },
+            "status": "waiting for the store to review it",
+        }
+
+    def _submit_claim(
+        self, kind: str, order_id: str, product_id: str, problem: str, quantity: int, details: str
+    ) -> sqlite3.Row:
+        """Check every rule about claims, save the claim, and return the item it is about."""
+        order = self._find_order(order_id)
+        if order["status"] != "delivered":
+            raise ShopError(
+                f"Only a delivered order can have a claim, and order {order['id']} is "
+                f"{order['status']}."
+            )
+
+        items = self._read(
+            "SELECT products.name, order_items.quantity, order_items.price_cents "
+            "FROM order_items JOIN products ON products.id = order_items.product_id "
+            "WHERE order_items.order_id = ? AND order_items.product_id = ?",
+            (order["id"], product_id),
+        )
+        if not items:
+            raise ShopError(f"Product {product_id!r} is not in order {order['id']}.")
+        item = items[0]
+
+        if problem not in CLAIM_PROBLEMS:
+            raise ShopError(f"The problem must be one of: {', '.join(CLAIM_PROBLEMS)}.")
+        if quantity < 1:
+            raise ShopError("Quantity must be at least 1.")
+        if quantity > item["quantity"]:
+            raise ShopError(
+                f"Order {order['id']} had only {item['quantity']} of {item['name']}, so a claim "
+                f"can't be for {quantity}."
+            )
+
+        # One claim of each kind per item, so nobody is refunded twice. Reporting a problem doesn't
+        # stop the customer from asking for a refund later.
+        earlier = self._read(
+            "SELECT * FROM claims WHERE order_id = ? AND product_id = ? AND kind = ?",
+            (order["id"], product_id, kind),
+        )
+        if earlier:
+            raise ShopError(f"There is already a {kind} for {item['name']} in order {order['id']}.")
+
+        self._write(
+            "INSERT INTO claims VALUES (?, ?, ?, ?, ?, ?)",
+            (order["id"], product_id, kind, problem, quantity, details),
+        )
+        return item
+
     # ---- UTILITY: small database helpers, so the methods above read as shop rules ----
 
     # UTILITY: find one product with its stock at the customer's store, or refuse.
@@ -235,6 +316,21 @@ class Shop:
         rows = self._read(PRODUCTS_AT_STORE + "AND products.id = ?", (self.home_store, product_id))
         if not rows:
             raise ShopError(f"No product with id {product_id!r}. Use search_products to find one.")
+        return rows[0]
+
+    # UTILITY: find one of the customer's own orders, with its store's name, or refuse. Somebody
+    # else's order gets the same reply as an order that doesn't exist, because a different reply
+    # would confirm that the order id is real.
+    def _find_order(self, order_id: str) -> sqlite3.Row:
+        order_id = order_id.strip().upper()  # customers type these by hand, such as "o5001"
+        rows = self._read(
+            "SELECT orders.*, stores.name AS store_name "
+            "FROM orders JOIN stores ON stores.id = orders.store_id "
+            "WHERE orders.id = ? AND orders.customer_id = ?",
+            (order_id, self.customer_id),
+        )
+        if not rows:
+            raise ShopError("No order with that id was found on this account.")
         return rows[0]
 
     # UTILITY: how many units of a product are in this customer's basket (0 if none).

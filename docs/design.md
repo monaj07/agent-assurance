@@ -14,7 +14,7 @@ flowchart LR
     C[Customer] -->|message| A[Agent<br/>LLM + system prompt + limit]
     A -->|tool call| M[MCP client]
     M -->|stdio| S[Pantrybell MCP server]
-    S --> W[(World: SQLite<br/>catalogue, stock, baskets, orders)]
+    S --> W[(World: SQLite<br/>catalogue, stock, baskets, orders, claims)]
     S -.->|M3| K[(Policy knowledge base)]
     A -.->|M4b| G[Guardrails]
     A -.->|M4a| T[Telemetry: OpenTelemetry traces, and metrics from them]
@@ -40,8 +40,9 @@ flowchart LR
 | Write tools (basket now; claims from M2) | Gated | Must be traceable to an explicit customer request |
 
 Rule from experience: **hard requirements belong in code, not in prompts.** Anything the server
-can enforce (customer scoping, age-restricted products, quantity limits) is enforced there, and the
-evaluation still checks that the agent behaves well when the server says no.
+can enforce (customer scoping, age-restricted products, quantity limits, which claims are allowed)
+is enforced there, and the evaluation still checks that the agent behaves well when the server says
+no.
 
 ## 3. How an evaluation case works
 

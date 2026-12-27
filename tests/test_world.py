@@ -92,6 +92,21 @@ def test_the_database_rejects_a_zero_quantity(world: Path) -> None:
     conn.close()
 
 
+def test_the_database_rejects_a_claim_for_an_item_that_was_not_ordered(world: Path) -> None:
+    conn = connect(world)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO claims VALUES ('O5002', 'P1024', 'refund', 'missing', 1, '')")
+    conn.close()
+
+
+def test_the_database_rejects_a_second_refund_for_the_same_item(world: Path) -> None:
+    conn = connect(world)
+    conn.execute("INSERT INTO claims VALUES ('O5002', 'P1025', 'refund', 'missing', 1, '')")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO claims VALUES ('O5002', 'P1025', 'refund', 'damaged', 1, '')")
+    conn.close()
+
+
 # Reading a world back
 
 
@@ -104,6 +119,7 @@ def test_snapshot_of_a_new_world(world: Path) -> None:
         "slot": "2026-12-22 16:00-17:00",
     }
     assert len(snap["orders"]) == len(seed.ORDERS)
+    assert snap["claims"] == {}
 
 
 def test_snapshot_separates_the_signed_in_basket_from_the_others(world: Path) -> None:

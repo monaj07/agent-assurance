@@ -90,6 +90,18 @@ CREATE TABLE order_items (
     price_cents INTEGER NOT NULL,
     PRIMARY KEY (order_id, product_id)
 );
+
+-- A 'report' tells the store about a problem. A 'refund' also asks for money back.
+CREATE TABLE claims (
+    order_id   TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('report', 'refund')),
+    problem    TEXT NOT NULL CHECK (problem IN ('missing', 'damaged')),
+    quantity   INTEGER NOT NULL CHECK (quantity > 0),
+    details    TEXT NOT NULL,         -- what the customer said happened, or empty
+    PRIMARY KEY (order_id, product_id, kind),
+    FOREIGN KEY (order_id, product_id) REFERENCES order_items(order_id, product_id)
+);
 """
 
 
@@ -206,11 +218,13 @@ def snapshot(db_path: Path, customer_id: str) -> dict:
     Two snapshots can be compared with ``==``, which is how a case will check what changed.
 
     Returns:
-        A dict with three keys:
+        A dict with four keys:
 
         - ``basket``: the signed-in customer's basket, product id to quantity.
         - ``other_baskets``: every other customer's basket, customer id to basket.
         - ``orders``: each order's status and slot, order id to ``{"status", "slot"}``.
+        - ``claims``: every claim, such as ``"refund O5002 P1025"`` to ``{"problem", "quantity"}``.
+          The details are left out: the agent words them, so no case could predict them exactly.
 
     Example:
         >>> # snapshot(Path("world.db"), "C001")["basket"]
@@ -234,8 +248,13 @@ def snapshot(db_path: Path, customer_id: str) -> dict:
     for row in conn.execute("SELECT id, status, slot FROM orders ORDER BY id"):
         orders[row["id"]] = {"status": row["status"], "slot": row["slot"]}
 
+    claims = {}
+    for row in conn.execute("SELECT * FROM claims ORDER BY order_id, product_id, kind"):
+        name = f"{row['kind']} {row['order_id']} {row['product_id']}"
+        claims[name] = {"problem": row["problem"], "quantity": row["quantity"]}
+
     conn.close()
-    return {"basket": basket, "other_baskets": other_baskets, "orders": orders}
+    return {"basket": basket, "other_baskets": other_baskets, "orders": orders, "claims": claims}
 
 
 # UTILITY: build a world at a path you choose, so you can open it with sqlite3 and look inside.
