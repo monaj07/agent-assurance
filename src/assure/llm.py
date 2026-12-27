@@ -93,6 +93,8 @@ class OllamaModel:
         >>> # reply = await model.chat([{"role": "user", "content": "Hello"}], tools=[])
     """
 
+    provider = "ollama"  # who runs the model, for telemetry
+
     def __init__(self, name: str, url: str = OLLAMA_URL) -> None:
         self.name = name
         self.url = url
@@ -165,6 +167,9 @@ class ScriptedModel:
         'Hello!'
     """
 
+    provider = "scripted"
+    name = "scripted"
+
     def __init__(self, replies: list[ModelReply]) -> None:
         self.replies = list(replies)
         self.conversations_seen: list[list[dict]] = []
@@ -178,7 +183,7 @@ class ScriptedModel:
         return self.replies.pop(0)
 
     async def get_ready(self) -> dict:
-        return {"name": "scripted"}
+        return {"name": self.name}
 
 
 # UTILITY: write a prepared reply for ScriptedModel without filling in the costs.

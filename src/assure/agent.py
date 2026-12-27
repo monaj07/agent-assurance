@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 from mcp import Client
 
+from assure import telemetry
 from assure.llm import (
     REPEATABLE,
     ModelReply,
@@ -81,12 +82,19 @@ class Agent:
 
         A ModelError is not caught here: it means the setup failed, not the agent.
         """
+        with telemetry.turn_span() as span:
+            turn = await self._answer(customer_message)
+            telemetry.record_turn(span, len(turn.tool_uses), turn.hit_limit)
+        return turn
+
+    async def _answer(self, customer_message: str) -> Turn:
+        """The loop itself: ask the model, call its tools, and repeat until it answers."""
         tools = tools_for_ollama((await self.client.list_tools()).tools)
         self.messages.append({"role": "user", "content": customer_message})
         turn = Turn()
 
         while True:
-            reply = await self.model.chat(self.messages, tools, self.sampling)
+            reply = await self._ask_model(tools)
             turn.model_replies.append(reply)
 
             # Checked before calling anything, so a reply that would go over the limit runs none
@@ -105,9 +113,19 @@ class Agent:
                 turn.tool_uses.append(tool_use)
                 self.messages.append(tool_message(tool_use.name, tool_use.result))
 
-    # UTILITY: call one tool through MCP and record what came back.
+    # UTILITY: send the conversation to the model once, inside a span.
+    async def _ask_model(self, tools: list[dict]) -> ModelReply:
+        with telemetry.model_span(self.model.provider, self.model.name) as span:
+            reply = await self.model.chat(self.messages, tools, self.sampling)
+            telemetry.record_tokens(span, reply.prompt_tokens, reply.reply_tokens)
+        return reply
+
+    # UTILITY: call one tool through MCP, inside a span, and record what came back.
     async def _use_tool(self, call: ToolCall) -> ToolUse:
-        result = await self.client.call_tool(call.name, call.arguments)
+        with telemetry.tool_span(call.name) as span:
+            result = await self.client.call_tool(call.name, call.arguments)
+            if result.is_error:
+                telemetry.mark_failed(span, telemetry.TOOL_ERROR)
         text = ""
         for block in result.content:  # MCP can also return images; this agent reads only text
             if block.type == "text":

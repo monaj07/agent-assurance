@@ -10,6 +10,7 @@ dependencies = [
     "httpx2>=2.18",
     "pydantic>=2.14",
     "pyyaml>=6.0",
+    "opentelemetry-sdk>=1.46,<2",
 ]
 
 [project.scripts]
