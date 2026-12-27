@@ -9,6 +9,7 @@ import pytest
 from mcp import Client, StdioServerParameters
 
 from pantrybell.server import build_server, main
+from pantrybell.target import server_command
 from pantrybell.world import snapshot
 
 pytestmark = pytest.mark.anyio  # every test here is async
@@ -105,6 +106,18 @@ async def test_the_server_works_as_a_separate_process(world: Path) -> None:
         result = await client.call_tool("list_orders", {})
     orders = json.loads(result.content[0].text)["orders"]
     assert [order["order_id"] for order in orders] == ["O5003"]
+
+
+async def test_the_shop_still_works_if_its_telemetry_cannot(world: Path, tmp_path: Path) -> None:
+    folder = tmp_path / "not-a-file"
+    folder.mkdir()
+    async with Client(server_command(world, "C002", traces=folder)) as client:
+        result = await client.call_tool("list_orders", {})
+    assert not result.is_error
+
+
+async def test_without_a_file_the_shop_is_started_without_telemetry(world: Path) -> None:
+    assert "--traces" not in server_command(world, "C002").args
 
 
 async def test_a_mistyped_world_path_is_refused_without_creating_a_file(

@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from mcp.server.mcpserver import MCPServer
 from opentelemetry.sdk.trace.export import SpanExportResult
 
 from assure import telemetry
@@ -22,12 +23,13 @@ SUITE = load_suite(Path(__file__).parent.parent / "cases" / "pantrybell" / "gold
 CASES = {case.id: case for case in SUITE.cases}
 
 # UTILITY: Pantrybell, but with its server in memory instead of a separate process, which is faster.
+# It needs no file for its telemetry, because its spans are made in this process.
 TARGET = SimpleNamespace(
     SYSTEM_PROMPT=pantrybell.SYSTEM_PROMPT,
     create_world=pantrybell.create_world,
     prepare_world=pantrybell.prepare_world,
     snapshot=pantrybell.snapshot,
-    server_command=build_server,
+    server_command=lambda world, customer, traces: build_server(world, customer),
 )
 
 
@@ -255,14 +257,19 @@ def read_spans(folder: Path) -> list[dict]:
     spans = []
     for line in (folder / "traces.jsonl").read_text().splitlines():
         for resource in json.loads(line)["resourceSpans"]:
+            service = read_facts(resource["resource"])["service.name"]
             for scope in resource["scopeSpans"]:
                 for span in scope["spans"]:
-                    span["facts"] = {
-                        fact["key"]: next(iter(fact["value"].values()))
-                        for fact in span.get("attributes", [])
-                    }
-                    spans.append(span)
+                    spans.append(span | {"facts": read_facts(span), "service": service})
     return spans
+
+
+# UTILITY: a list like [{"key": "a", "value": {"stringValue": "b"}}] as {"a": "b"}.
+def read_facts(described: dict) -> dict:
+    facts = {}
+    for fact in described.get("attributes", []):
+        facts[fact["key"]] = next(iter(fact["value"].values()))
+    return facts
 
 
 async def test_every_result_names_its_own_unbroken_trace(tmp_path: Path) -> None:
@@ -309,6 +316,40 @@ async def test_saved_traces_hold_no_text_from_the_conversation(tmp_path: Path) -
     assert "SECRET REPLY" in (tmp_path / "run" / "results.jsonl").read_text()  # kept as evidence
 
 
+async def test_the_shop_joins_the_trace_from_its_own_process(tmp_path: Path) -> None:
+    suite = choose_cases(SUITE, ["product-stock-001"])
+    model = ScriptedModel(
+        [
+            use("search_products", query="SECRET QUERY"),
+            use("add_to_basket", product_id="P1018", quantity=4),  # refused: out of stock
+            say("SECRET REPLY"),
+        ]
+    )
+    # The real Pantrybell target, which starts the shop as a separate process.
+    [result] = await run_suite(suite, pantrybell, model, tmp_path / "run")
+
+    spans = read_spans(tmp_path / "run")
+    by_id = {span["spanId"]: span for span in spans}
+    assert {span["traceId"] for span in spans} == {result.trace_id}
+    assert {span["service"] for span in spans} == {"assure", "pantrybell"}
+
+    # Follow each of the shop's tool calls up to the agent's: shop -> MCP client -> agent.
+    calls = [s for s in spans if s["service"] == "pantrybell" and "gen_ai.tool.name" in s["facts"]]
+    assert len(calls) == 2
+    for shop_call in calls:
+        request = by_id[shop_call["parentSpanId"]]
+        agent_call = by_id[request["parentSpanId"]]
+        assert (request["service"], agent_call["service"]) == ("assure", "assure")
+        assert agent_call["name"] == f"execute_tool {shop_call['facts']['gen_ai.tool.name']}"
+        # Both sides agree on which call was refused.
+        assert shop_call["facts"].get("error.type") == agent_call["facts"].get("error.type")
+    assert [call["facts"].get("error.type") for call in calls] == [None, "tool_error"]
+
+    saved = (tmp_path / "run" / "traces.jsonl").read_text()
+    assert "SECRET" not in saved
+    assert suite.cases[0].messages[0] not in saved
+
+
 # UTILITY: three ways for the trace file to go wrong, in place of the real exporter.
 class CannotOpen:
     def __init__(self, path: Path) -> None:
@@ -338,10 +379,18 @@ async def test_a_telemetry_fault_changes_no_result_and_is_reported_once(
     exporter: type, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
     monkeypatch.setattr(telemetry, "FileSpanExporter", exporter)
+    files_offered = []
+
+    def start_shop(world: Path, customer: str, traces: Path | None) -> MCPServer:
+        files_offered.append(traces)
+        return build_server(world, customer)
+
+    target = SimpleNamespace(**vars(TARGET) | {"server_command": start_shop})
     suite = choose_cases(SUITE, ["basket-view-001", "product-price-001"])
     replies = PERFECT_AGENT["basket-view-001"] + PERFECT_AGENT["product-price-001"]
-    results = await run_suite(suite, TARGET, ScriptedModel(replies), tmp_path / "run")
+    results = await run_suite(suite, target, ScriptedModel(replies), tmp_path / "run")
 
     assert [result.status for result in results] == ["pass", "pass"]
+    assert files_offered[-1] is None  # the shop isn't sent to a file that is known to be broken
     assert [result.trace_id for result in results] == [None, None]  # never names a missing trace
     assert capsys.readouterr().err.count("Telemetry stopped") == 1

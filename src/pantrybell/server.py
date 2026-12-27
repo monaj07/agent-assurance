@@ -16,6 +16,7 @@ arguments. Those words are instructions to the model, so they are part of what w
 from __future__ import annotations
 
 import argparse
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
@@ -23,6 +24,11 @@ from typing import Annotated
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.json.file import FileSpanExporter
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from pydantic import Field
 
 from pantrybell.shop import Shop, ShopError
@@ -111,15 +117,37 @@ def ask_shop(method: Callable[..., dict], *values: object) -> dict:
         raise ToolError(str(refusal)) from refusal
 
 
+def save_traces(path: Path) -> None:
+    """Save one span for every request this server answers, in OpenTelemetry's file format.
+
+    The MCP library makes the spans. It also reads the trace's id from each request, so the shop's
+    spans become part of the agent's trace, even though the shop is a separate process.
+    """
+    try:
+        exporter = FileSpanExporter(path)  # adds to the end, so the agent can use the same file
+    except OSError as problem:
+        # A shop without telemetry is better than no shop.
+        print(f"The shop's telemetry is off: {problem}", file=sys.stderr)
+        return
+    provider = TracerProvider(resource=Resource.create({"service.name": "pantrybell"}))
+    # "Simple" means each span is written as soon as it finishes. The usual choice saves them up,
+    # and could lose the last ones when the conversation ends and the server is stopped.
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    trace.set_tracer_provider(provider)
+
+
 # UTILITY: start the server from the command line. It talks over stdio: requests arrive on
 # standard input and replies leave on standard output, so nothing else should print there.
 def main() -> None:
     parser = argparse.ArgumentParser(description="Serve Pantrybell's tools over MCP.")
     parser.add_argument("--db", type=Path, required=True, help="path to a world database")
     parser.add_argument("--customer", required=True, help="signed-in customer id, such as C001")
+    parser.add_argument("--traces", type=Path, help="a file to add telemetry to; none without it")
     args = parser.parse_args()
     if not args.db.exists():  # SQLite would quietly create an empty database here
         parser.error(f"no world at {args.db}; build one with: python -m pantrybell.world PATH")
+    if args.traces is not None:
+        save_traces(args.traces)
     build_server(args.db, args.customer).run("stdio")
 
 

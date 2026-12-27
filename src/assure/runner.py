@@ -139,7 +139,8 @@ async def hold_conversation(
 
         turns = []
         model_problem = None
-        async with Client(target.server_command(world_path, case.customer)) as client:
+        server = target.server_command(world_path, case.customer, telemetry.file_in_use())
+        async with Client(server) as client:
             agent = Agent(model, client, target.SYSTEM_PROMPT, sampling)
             started = time.perf_counter()
             try:

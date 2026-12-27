@@ -9,7 +9,9 @@ It uses OpenTelemetry, a standard that many viewers can read. Three of its words
 - A **trace** is the whole tree.
 
 Each finished span is one line of a run's ``traces.jsonl``, in OpenTelemetry's own file format.
-Outside :func:`save_spans`, spans aren't kept.
+Outside :func:`save_spans`, spans aren't kept. The target's server is another process, and adds its
+own spans to the same file. The MCP library sends the trace's id with every request, so those spans
+join the right trace.
 
 **Telemetry never stops the work it describes.** If the file can't be written, it says so once, and
 the run goes on without it.
@@ -67,6 +69,7 @@ class Destination(SpanProcessor):
     """Where finished spans go. OpenTelemetry calls ``on_end`` each time a span finishes."""
 
     exporter: SpanExporter | None = None  # writes the spans; None means they aren't kept
+    path: Path | None = None  # the file it writes to
 
     def on_end(self, span: ReadableSpan) -> None:
         if self.exporter is None:
@@ -83,6 +86,7 @@ class Destination(SpanProcessor):
             with suppress(OSError):  # closing a file can fail as well, such as on a full disk
                 self.exporter.shutdown()
             self.exporter = None
+            self.path = None
 
 
 @cache  # OpenTelemetry can be set up only once per process, but one process can do several runs
@@ -109,12 +113,18 @@ def save_spans(path: Path) -> Iterator[None]:
     destination = set_up()
     try:
         destination.exporter = FileSpanExporter(path)
+        destination.path = path
     except OSError as problem:
         warn(str(problem))
     try:
         yield
     finally:
         destination.close()
+
+
+def file_in_use() -> Path | None:
+    """The file for another process to add its spans to, or None if spans aren't being saved."""
+    return set_up().path
 
 
 # UTILITY: tell the person at the terminal. Not on standard output, which MCP servers talk over.

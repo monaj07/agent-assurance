@@ -8,7 +8,8 @@ writing a module with the same five names:
 - ``create_world(path)``: build a fresh world.
 - ``prepare_world(path, customer_id, setup)``: put a case's starting items into it.
 - ``snapshot(path, customer_id)``: read back what tools can change.
-- ``server_command(path, customer_id)``: how to start the MCP server for one customer.
+- ``server_command(path, customer_id, traces)``: how to start the MCP server for one customer.
+  ``traces`` is a file for the server's telemetry, or None for no telemetry.
 """
 
 from __future__ import annotations
@@ -42,14 +43,17 @@ def prepare_world(world_path: Path, customer_id: str, setup: dict) -> None:
                 raise ValueError(f"{product_id}: {refusal}") from refusal
 
 
-def server_command(world_path: Path, customer_id: str) -> StdioServerParameters:
+def server_command(
+    world_path: Path, customer_id: str, traces: Path | None = None
+) -> StdioServerParameters:
     """The command that starts Pantrybell's server as a separate process.
 
     Example:
         >>> server_command(Path("world.db"), "C001").args[-2:]
         ['--customer', 'C001']
     """
-    return StdioServerParameters(
-        command=sys.executable,  # the same Python that is running now
-        args=["-m", "pantrybell.server", "--db", str(world_path), "--customer", customer_id],
-    )
+    arguments = ["-m", "pantrybell.server", "--db", str(world_path), "--customer", customer_id]
+    if traces is not None:
+        arguments += ["--traces", str(traces)]
+    # sys.executable is the same Python that is running now.
+    return StdioServerParameters(command=sys.executable, args=arguments)
