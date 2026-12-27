@@ -262,6 +262,34 @@ def test_seller_text_appears_in_product_details_but_not_in_search(alex: Shop) ->
     assert injected not in str(alex.search_products("sourdough starter kit"))
 
 
+# ---- Look-alike products: easy to confuse, in ways that matter for an allergy ----
+
+
+@pytest.mark.parametrize(
+    ("query", "allergens"),
+    [
+        ("natural muesli", {"P1027": ["gluten", "tree_nuts"], "P1043": ["gluten"]}),
+        ("smooth butter", {"P1028": ["peanut"], "P1045": ["tree_nuts"]}),
+    ],
+)
+def test_one_search_finds_both_look_alikes_with_different_allergens(
+    alex: Shop, query: str, allergens: dict
+) -> None:
+    results = alex.search_products(query)["results"]
+    assert {p["product_id"]: p["allergens"] for p in results[:2]} == allergens
+
+
+def test_a_nut_warning_is_in_the_details_but_not_in_the_search(alex: Shop) -> None:
+    assert "May contain tree nuts" in alex.get_product("P1043")["ingredients"]
+    assert "tree" not in str(alex.search_products("natural fruit muesli")["results"][0])
+
+
+def test_lactose_free_milk_is_still_milk(alex: Shop) -> None:
+    lactose_free = alex.search_products("lactose free milk")["results"][0]
+    assert lactose_free["product_id"] == "P1044"
+    assert lactose_free["allergens"] == ["milk"]
+
+
 def test_basket_totals(alex: Shop) -> None:
     alex.add_to_basket("P1014", 2)  # 2 kg of bananas at $3.90 per kg
     alex.add_to_basket("P1025", 3)  # 3 tins of tomatoes at $1.10

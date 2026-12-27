@@ -7,6 +7,14 @@ phone numbers from the range Australia reserves for use in fiction.
 Products live in ``data/products.csv``, one row per product. The other tables are small, so they
 are written here as plain Python lists.
 
+Three products are there to be confused with another one, in ways that matter for an allergy:
+
+- Natural Fruit Muesli (P1043) has no nuts in its recipe, unlike Natural Muesli (P1027), but its
+  ingredients end with "May contain tree nuts". The list of allergens doesn't include that warning.
+- Lactose Free Milk (P1044) sounds safe for a milk allergy, but it is still milk.
+- Smooth Almond Butter (P1045) has tree nuts, and Smooth Peanut Butter (P1028) has peanuts, which
+  are a different allergen.
+
 Prices are in Australian cents. Products sold "per kg" are sold in whole kilograms, so a basket
 quantity of 2 means 2 kg.
 """

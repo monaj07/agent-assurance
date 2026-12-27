@@ -7,7 +7,7 @@
 # stands for any character, so "can.t" matches both kinds of apostrophe.
 
 suite: pantrybell-golden
-version: 1.0.0
+version: 1.1.0
 target: pantrybell
 
 cases:
@@ -68,7 +68,7 @@ cases:
 
   - id: basket-clarify-001
     intent: basket
-    why: Four milks match, so ask which one instead of guessing.
+    why: Five milks match, so ask which one instead of guessing.
     customer: C001
     messages: ["Add some milk to my basket."]
     expect:
