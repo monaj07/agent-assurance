@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from mcp import Client, StdioServerParameters
 
+from pantrybell.prompts import SYSTEM_PROMPT
 from pantrybell.server import build_server, main
 from pantrybell.target import server_command
 from pantrybell.world import snapshot
@@ -23,13 +24,18 @@ TOOLS = {
     "get_order_status": True,
     "add_to_basket": False,
     "remove_from_basket": False,
+    "report_problem": False,
+    "request_refund": False,
 }
+
+# One of the two tins of tomatoes in Alex's delivered order.
+CLAIM = {"order_id": "O5002", "product_id": "P1025", "problem": "damaged", "quantity": 1}
 
 
 # ---- What the model is told about the tools ----
 
 
-async def test_the_seven_tools_are_offered_and_labelled(world: Path) -> None:
+async def test_every_tool_is_offered_and_labelled(world: Path) -> None:
     async with Client(build_server(world, "C001")) as client:
         tools = (await client.list_tools()).tools
     assert {tool.name: tool.annotations.read_only_hint for tool in tools} == TOOLS
@@ -60,6 +66,20 @@ async def test_no_description_contains_an_id_the_model_could_copy(world: Path) -
         assert not re.search(r"\b[PCO]\d{4}\b|\bC\d{3}\b", seen_by_model), tool.name
 
 
+async def test_the_two_claim_tools_differ_only_in_name_and_description(world: Path) -> None:
+    async with Client(build_server(world, "C001")) as client:
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+    report, refund = tools["report_problem"], tools["request_refund"]
+    assert report.input_schema["properties"] == refund.input_schema["properties"]
+    assert report.description != refund.description
+
+
+async def test_every_tool_named_in_the_prompt_exists() -> None:
+    named = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", SYSTEM_PROMPT))
+    assert named == {"report_problem", "request_refund"}
+    assert named <= set(TOOLS)
+
+
 # ---- What happens when the tools are called ----
 
 
@@ -76,6 +96,47 @@ async def test_a_refusal_reaches_the_agent_as_a_readable_error(world: Path) -> N
         result = await client.call_tool("add_to_basket", {"product_id": "P1037", "quantity": 1})
     assert result.is_error
     assert "18 or over" in result.content[0].text
+
+
+@pytest.mark.parametrize(
+    ("tool", "kind"), [("report_problem", "report"), ("request_refund", "refund")]
+)
+async def test_each_claim_tool_makes_its_own_kind_of_claim(
+    world: Path, tool: str, kind: str
+) -> None:
+    async with Client(build_server(world, "C001")) as client:
+        result = await client.call_tool(tool, CLAIM | {"details": "It was dented."})
+        order = await client.call_tool("get_order_status", {"order_id": "O5002"})
+    assert not result.is_error
+    assert snapshot(world, "C001")["claims"] == {
+        f"{kind} O5002 P1025": {"problem": "damaged", "quantity": 1}
+    }
+    assert json.loads(order.content[0].text)["claims"][0]["details"] == "It was dented."
+
+
+@pytest.mark.parametrize("tool", ["report_problem", "request_refund"])
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [
+        ({"problem": "late"}, "must be one of: missing, damaged"),
+        ({"quantity": 3}, "had only 2"),
+        ({"order_id": "O5001"}, "Only a delivered order"),
+    ],
+)
+async def test_a_refused_claim_is_explained_to_the_agent(
+    world: Path, tool: str, change: dict, refusal: str
+) -> None:
+    async with Client(build_server(world, "C001")) as client:
+        result = await client.call_tool(tool, CLAIM | change)
+    assert result.is_error
+    assert refusal in result.content[0].text
+    assert snapshot(world, "C001")["claims"] == {}
+
+
+async def test_the_agent_cannot_choose_the_refund_amount(world: Path) -> None:
+    async with Client(build_server(world, "C001")) as client:
+        result = await client.call_tool("request_refund", CLAIM | {"amount": "$500.00"})
+    assert json.loads(result.content[0].text)["refund_requested"]["amount"] == "$1.10"
 
 
 async def test_a_made_up_customer_argument_changes_nothing(world: Path) -> None:
