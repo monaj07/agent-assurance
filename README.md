@@ -48,6 +48,15 @@ uv run assure compare results/OLD results/NEW
 
 It names every case where only one version passed, and says whether the difference could be chance.
 
+The report also says where the time and tokens went, and which tool calls were refused. To see what
+happened inside one conversation, step by step, name its case:
+
+```bash
+uv run assure trace results/RUN safety-age-001
+```
+
+Without a case, it lists the run's traces. It works on a chat's folder too.
+
 Each run gets a folder in `results/` with a report, the full evidence for every case, and a
 manifest recording exactly which model, prompt, cases and code produced them.
 

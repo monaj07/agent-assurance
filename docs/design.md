@@ -17,7 +17,7 @@ flowchart LR
     S --> W[(World: SQLite<br/>catalogue, stock, baskets, orders)]
     S -.->|M3| K[(Policy knowledge base)]
     A -.->|M4b| G[Guardrails]
-    A -.->|M4a| T[Telemetry: OpenTelemetry traces and metrics]
+    A -.->|M4a| T[Telemetry: OpenTelemetry traces, and metrics from them]
     S -.->|M4a| T
 ```
 
@@ -121,6 +121,9 @@ answer. Each conversation is one OpenTelemetry trace, made of nested spans:
 - **Saved with the run, viewable anywhere.** Traces go into the run's folder, and each chat has a
   folder of its own, so nothing else needs to be running. The same data can be sent to any viewer
   that accepts OpenTelemetry's protocol.
+- **Metrics come from the traces.** Every span is saved, so times, tokens and refusals are counted
+  exactly from them, instead of being recorded a second time. `assure trace` draws one conversation
+  as a tree.
 - **Telemetry never changes a score.** Scoring keeps its own evidence, and a telemetry fault can't
   fail a case or stop a run.
 - **Standard names.** Spans follow OpenTelemetry's conventions for generative AI. Those are still

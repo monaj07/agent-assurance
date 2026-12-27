@@ -14,7 +14,8 @@ def world(tmp_path: Path) -> Path:
     return create_world(tmp_path / "world.db")
 
 
-# UTILITY: the spans in a saved file, each with its attributes as a plain dictionary.
+# UTILITY: the spans in a saved file, each with its attributes as a plain dictionary. It reads the
+# raw file, so that tests of what is saved don't depend on assure.traces being right.
 def read_spans(traces: Path) -> list[dict]:
     spans = []
     for line in traces.read_text().splitlines():

@@ -20,6 +20,7 @@ from assure.llm import REPEATABLE, ModelError, OllamaModel
 from assure.report import write_report
 from assure.runner import plan_repeats, run_suite
 from assure.target import load_target
+from assure.traces import draw_trace, find_traces, group_by_trace, list_traces, read_spans
 
 
 def main() -> None:
@@ -68,6 +69,14 @@ def main() -> None:
     compare_command.add_argument("baseline", type=Path, help="the old version's folder in results/")
     compare_command.add_argument("candidate", type=Path, help="the new version's folder")
 
+    trace_command = commands.add_parser("trace", help="show what happened inside a conversation")
+    trace_command.add_argument("folder", type=Path, help="a run's or a chat's folder in results/")
+    trace_command.add_argument(
+        "which",
+        nargs="?",
+        help="a case, or the start of a trace's id; without it, a run lists its traces",
+    )
+
     args = parser.parse_args()
     if args.command == "chat":
         start_chat(args)
@@ -79,6 +88,8 @@ def main() -> None:
         start_report(args)
     if args.command == "compare":
         start_compare(args)
+    if args.command == "trace":
+        start_trace(args)
 
 
 def start_chat(args: argparse.Namespace) -> None:
@@ -157,6 +168,25 @@ def start_compare(args: argparse.Namespace) -> None:
         print(compare_runs(args.baseline, args.candidate))
     except ValueError as problem:
         sys.exit(str(problem))
+
+
+def start_trace(args: argparse.Namespace) -> None:
+    """Draw the traces that were asked for, or list them if there are several to choose from."""
+    path = args.folder / "traces.jsonl"
+    if not path.exists():
+        sys.exit(f"there are no traces in {args.folder}")
+
+    traces = group_by_trace(read_spans(path))
+    if args.which is None and len(traces) > 1:
+        print(list_traces(traces))
+        print("\nTo see one, add its case or the start of its id.")
+        return
+    if args.which is not None:
+        traces = find_traces(traces, args.which)
+        if not traces:
+            sys.exit(f"no trace in {args.folder} matches {args.which!r}")
+    for trace_id, spans in traces.items():
+        print(f"Trace {trace_id}\n{draw_trace(spans)}\n")
 
 
 # UTILITY: a new folder's name, such as results/20261227-143000_qwen3.5-9b.

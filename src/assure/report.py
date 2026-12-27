@@ -1,8 +1,8 @@
 """The report: turn a run's results into a page that someone can make a decision from.
 
-It is written from the two files a run saves, so it can be made again later without running the
-agent. It answers, in this order: how good is the agent, how sure are we, was anything unsafe, and
-what exactly went wrong?
+It is written from the files a run saves, so it can be made again later without running the
+agent. It answers, in this order: how good is the agent, how sure are we, was anything unsafe, what
+exactly went wrong, and where did the time and tokens go?
 
 When a run repeats every case, the main number is pass^k: the share of cases that passed all k
 times. The average alone hides the difference between an agent that always fails a few cases and one
@@ -13,22 +13,27 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 from statistics import median
 
+from assure import telemetry
 from assure.scoring import FAILURES
 from assure.stats import likely_range
+from assure.traces import SavedSpan, read_spans
 
 
 def write_report(folder: Path) -> str:
     """Write ``report.md`` in a run's folder, and return its text."""
     manifest, results = read_run(folder)
-    text = make_report(manifest, results)
+    traces = folder / "traces.jsonl"
+    spans = read_spans(traces) if traces.exists() else []  # older runs have no traces
+    text = make_report(manifest, results, spans)
     (folder / "report.md").write_text(text)
     return text
 
 
-def make_report(manifest: dict, results: list[dict]) -> str:
+def make_report(manifest: dict, results: list[dict], spans: Sequence[SavedSpan] = ()) -> str:
     """Build the report as Markdown text."""
     repeats = count_repeats(manifest)
     # A result with the status "error" never got an answer from the model, so it can't be scored.
@@ -44,6 +49,7 @@ def make_report(manifest: dict, results: list[dict]) -> str:
         lines += headline(cases, repeats)
         lines += table_by_intent(cases, repeats)
         lines += failures(cases, repeats)
+        lines += time_and_tokens(scored, spans)
     lines += how_it_was_made(manifest)
     return "\n".join(lines) + "\n"
 
@@ -213,6 +219,50 @@ def failures(cases: dict[str, list[dict]], repeats: int) -> list[str]:
     return lines
 
 
+def time_and_tokens(scored: list[dict], spans: Sequence[SavedSpan]) -> list[str]:
+    """Where the customers' waiting time and the tokens went, worked out from the traces."""
+    trace_ids = {result.get("trace_id") for result in scored}
+    turns, model_calls, tool_calls = [], [], []
+    for span in spans:
+        # The MCP library and the shop record the same tool calls again, from their side.
+        if span.library != "assure" or span.trace_id not in trace_ids:
+            continue
+        operation = span.facts.get(telemetry.OPERATION)
+        if operation == "invoke_agent":
+            turns.append(span)
+        if operation == "chat":
+            model_calls.append(span)
+        if operation == "execute_tool":
+            tool_calls.append(span)
+    if not turns or not model_calls:  # an older run, telemetry was off, or the file is damaged
+        return []
+
+    waited = total_seconds(turns)
+    read = [call.facts[telemetry.TOKENS_READ] for call in model_calls]
+    written = [call.facts[telemetry.TOKENS_WRITTEN] for call in model_calls]
+    lines = ["## Where time and tokens went", ""]
+    traced = len({turn.trace_id for turn in turns})
+    if traced < len(scored):
+        lines += [f"Only {traced} of {len(scored)} conversations have a trace to work from.", ""]
+    lines += [
+        f"- **Waiting time:** {total_seconds(model_calls) / waited:.1%} went to the model and "
+        f"{total_seconds(tool_calls) / waited:.1%} to tools.",
+        f"- **Model calls:** {len(model_calls)}, {median_and_slowest(model_calls)}.",
+        f"- **Tokens per model call:** median {median(read):,.0f} read and {median(written):,.0f} "
+        f"written. The most read in one call was {max(read):,}.",
+        "",
+    ]
+    if tool_calls:
+        lines += ["| Tool | Calls | Refused or failed | Time |", "| --- | --- | --- | --- |"]
+    by_tool = {}
+    for call in tool_calls:
+        by_tool.setdefault(call.facts[telemetry.TOOL], []).append(call)
+    for tool, calls in sorted(by_tool.items(), key=lambda item: -len(item[1])):
+        failed = sum(telemetry.ERROR_TYPE in call.facts for call in calls)
+        lines.append(f"| {tool} | {len(calls)} | {failed} | {median_and_slowest(calls)} |")
+    return [*lines, ""]
+
+
 def how_it_was_made(manifest: dict) -> list[str]:
     """The facts needed to repeat the run, or to decide whether two runs can be compared."""
     sampling = []
@@ -229,6 +279,17 @@ def how_it_was_made(manifest: dict) -> list[str]:
         f"fingerprint `{manifest['cases_sha256'][:12]}`",
         f"- Code: commit `{manifest['git_commit'][:12]}`",
     ]
+
+
+# UTILITY: the total time of some pieces of work.
+def total_seconds(spans: list[SavedSpan]) -> float:
+    return sum(span.seconds for span in spans)
+
+
+# UTILITY: how long a kind of work usually took, and how long at worst.
+def median_and_slowest(spans: list[SavedSpan]) -> str:
+    seconds = [span.seconds for span in spans]
+    return f"median {median(seconds):.3f} s, slowest {max(seconds):.3f} s"
 
 
 # UTILITY: put a reply with several lines on one line, so it stays inside its bullet point.

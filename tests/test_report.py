@@ -6,8 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from assure import telemetry
 from assure.report import make_report, passed_every_time, write_report
 from assure.stats import chance_of_split, likely_range
+from assure.traces import SavedSpan
 
 MANIFEST = {
     "started_at": "2026-12-22T10:00:00+11:00",
@@ -163,6 +165,69 @@ def test_a_failure_names_its_trace_if_it_has_one() -> None:
     report = make_report(MANIFEST, [failed | {"trace_id": "d" * 32}, passed])
     assert f"Trace: `{'d' * 32}` in `traces.jsonl`" in report
     assert "c" * 32 not in report  # only failures need looking into
+
+
+# ---- Where time and tokens went ----
+
+
+# UTILITY: one saved span of a conversation. The library is who recorded it.
+def span(
+    operation: str, seconds: float, facts: dict, trace: str = "t1", library: str = "assure"
+) -> SavedSpan:
+    facts = facts | {telemetry.OPERATION: operation}
+    return SavedSpan(operation, "assure", library, trace, "id", "", 0, seconds, facts)
+
+
+SEARCH = {telemetry.TOOL: "search_products"}
+REFUSED = {telemetry.TOOL: "add_to_basket", telemetry.ERROR_TYPE: "tool_error"}
+CONVERSATION = [
+    span("invoke_agent", 2.0, {}),
+    span("chat", 0.6, {telemetry.TOKENS_READ: 800, telemetry.TOKENS_WRITTEN: 20}),
+    span("chat", 1.2, {telemetry.TOKENS_READ: 1600, telemetry.TOKENS_WRITTEN: 40}),
+    span("execute_tool", 0.02, SEARCH),
+    span("execute_tool", 0.04, SEARCH),
+    span("execute_tool", 0.04, REFUSED),
+]
+
+
+def test_the_report_says_where_time_and_tokens_went() -> None:
+    report = make_report(MANIFEST, [result() | {"trace_id": "t1"}], CONVERSATION)
+    assert "**Waiting time:** 90.0% went to the model and 5.0% to tools." in report
+    assert "**Model calls:** 2, median 0.900 s, slowest 1.200 s." in report
+    assert "median 1,200 read and 30 written. The most read in one call was 1,600." in report
+    assert "| search_products | 2 | 0 | median 0.030 s, slowest 0.040 s |" in report
+    assert "| add_to_basket | 1 | 1 | median 0.040 s, slowest 0.040 s |" in report
+    assert "have a trace to work from" not in report
+
+
+def test_a_tool_call_counts_once_although_the_shop_records_it_too() -> None:
+    seen_by_the_shop = span("execute_tool", 9.0, REFUSED, library="mcp-python-sdk")
+    results = [result() | {"trace_id": "t1"}]
+    assert make_report(MANIFEST, results, [*CONVERSATION, seen_by_the_shop]) == make_report(
+        MANIFEST, results, CONVERSATION
+    )
+
+
+def test_conversations_that_were_not_scored_or_not_traced_are_handled() -> None:
+    not_scored = span("invoke_agent", 60.0, {}, trace="t2")
+    results = [
+        result("a") | {"trace_id": "t1"},
+        result("b", status="error") | {"trace_id": "t2"},  # the model couldn't be reached
+        result("c") | {"trace_id": None},  # telemetry had stopped
+    ]
+    report = make_report(MANIFEST | {"case_count": 3}, results, [*CONVERSATION, not_scored])
+    assert "90.0% went to the model" in report
+    assert "Only 1 of 2 conversations have a trace to work from." in report
+
+
+@pytest.mark.parametrize("spans", [[], CONVERSATION[:1], CONVERSATION[1:]])
+def test_a_run_without_usable_traces_still_has_a_report(spans: list) -> None:
+    report = make_report(MANIFEST, [result() | {"trace_id": "t1"}], spans)
+    assert "**Passed: 1 of 1" in report
+    assert "Where time and tokens went" not in report
+
+
+# ---- Unusual runs ----
 
 
 def test_errors_are_left_out_of_the_numbers_and_pointed_out() -> None:

@@ -59,6 +59,7 @@ TOOL_ARGUMENTS = "gen_ai.tool.call.arguments"
 TOOL_RESULT = "gen_ai.tool.call.result"
 
 # Our own names, for facts that OpenTelemetry has no name for.
+CONVERSATION = "conversation"
 CASE = "assure.case.id"
 CASE_REPEAT = "assure.case.repeat"
 CASE_SEED = "assure.case.seed"
@@ -189,12 +190,12 @@ def mark_failed(span: Span, error_type: str) -> None:
 def conversation_span(case_id: str, repeat: int, seed: int) -> AbstractContextManager[Span]:
     """One case, from building its world to scoring it. Everything else is inside this span."""
     attributes = {CASE: case_id, CASE_REPEAT: repeat, CASE_SEED: seed}
-    return open_span("conversation", attributes)
+    return open_span(CONVERSATION, attributes)
 
 
 def chat_span() -> AbstractContextManager[Span]:
     """One chat, from starting the shop until the customer stops. It includes the time they type."""
-    return open_span("conversation", {})
+    return open_span(CONVERSATION, {})
 
 
 def record_status(span: Span, status: str) -> None:

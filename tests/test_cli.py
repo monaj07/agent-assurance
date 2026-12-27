@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from conftest import read_spans
 
-from assure import cli
+from assure import cli, telemetry
 from assure.llm import ModelReply, ScriptedModel, ToolCall, scripted_reply
 
 GOLDEN = str(Path(__file__).parent.parent / "cases" / "pantrybell" / "golden.yaml")
@@ -108,3 +108,55 @@ def test_a_chat_goes_on_if_its_traces_cannot_be_saved(
     assert "Agent: SECRET REPLY" in shown.out
     assert "Traces saved" not in shown.out
     assert shown.err.count("Telemetry stopped") == 1
+
+
+# ---- assure trace ----
+
+
+# UTILITY: type an `assure trace` command, and return what it shows.
+def type_trace(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *options: str
+) -> str:
+    monkeypatch.setattr(sys, "argv", ["assure", "trace", *options])
+    capsys.readouterr()  # forget what was shown before
+    cli.main()
+    return capsys.readouterr().out
+
+
+def test_a_chats_only_trace_is_shown_at_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    type_chat(monkeypatch, "Hello", "--trace-text", "--results", str(tmp_path))
+    [folder] = tmp_path.iterdir()
+    shown = type_trace(monkeypatch, capsys, str(folder))
+    assert "customer: Hello" in shown
+    assert "model: SECRET REPLY" in shown
+    assert "pantrybell          tools/call search_products" in shown
+
+
+def test_a_runs_traces_are_listed_then_chosen_by_case(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with telemetry.save_spans(tmp_path / "traces.jsonl"):
+        for case_id in ["basket-add-001", "wine-001"]:
+            with telemetry.conversation_span(case_id, repeat=1, seed=7) as span:
+                telemetry.record_status(span, "pass")
+
+    listed = type_trace(monkeypatch, capsys, str(tmp_path))
+    assert "basket-add-001, repeat 1, pass" in listed
+    assert "wine-001, repeat 1, pass" in listed
+    assert "Trace " not in listed  # none is drawn until one is chosen
+    chosen = type_trace(monkeypatch, capsys, str(tmp_path), "wine-001")
+    assert "wine-001" in chosen
+    assert "basket-add-001" not in chosen
+
+
+def test_asking_for_a_trace_that_is_not_there_ends_with_one_line(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit, match="there are no traces in"):
+        type_trace(monkeypatch, capsys, str(tmp_path))
+    with telemetry.save_spans(tmp_path / "traces.jsonl"):
+        pass
+    with pytest.raises(SystemExit, match="matches 'wine-001'"):
+        type_trace(monkeypatch, capsys, str(tmp_path), "wine-001")
