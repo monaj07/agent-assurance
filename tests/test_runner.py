@@ -7,7 +7,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from opentelemetry.sdk.trace.export import SpanExportResult
 
+from assure import telemetry
 from assure.cases import Case, choose_cases, load_suite
 from assure.llm import ModelError, ModelReply, Sampling, ScriptedModel, ToolCall, scripted_reply
 from assure.runner import plan_repeats, run_case, run_suite
@@ -243,3 +245,103 @@ def test_a_plan_just_inside_the_rules_is_accepted(repeats: int, temperature: flo
     samplings = plan_repeats(repeats, temperature)
     assert len({sampling.seed for sampling in samplings}) == repeats
     assert {sampling.temperature for sampling in samplings} == {temperature}
+
+
+# ---- Traces ----
+
+
+# UTILITY: the spans in a saved file, each with its attributes as a plain dictionary.
+def read_spans(folder: Path) -> list[dict]:
+    spans = []
+    for line in (folder / "traces.jsonl").read_text().splitlines():
+        for resource in json.loads(line)["resourceSpans"]:
+            for scope in resource["scopeSpans"]:
+                for span in scope["spans"]:
+                    span["facts"] = {
+                        fact["key"]: next(iter(fact["value"].values()))
+                        for fact in span.get("attributes", [])
+                    }
+                    spans.append(span)
+    return spans
+
+
+async def test_every_result_names_its_own_unbroken_trace(tmp_path: Path) -> None:
+    suite = choose_cases(SUITE, ["basket-view-001", "product-price-001"])
+    replies = [*PERFECT_AGENT["basket-view-001"], say("No idea.")]
+    results = await run_suite(
+        suite, TARGET, ScriptedModel(replies * 2), tmp_path / "run", repeats=2, temperature=1
+    )
+
+    spans = read_spans(tmp_path / "run")
+    assert len({result.trace_id for result in results}) == 4
+    assert {span["traceId"] for span in spans} == {result.trace_id for result in results}
+    for result in results:
+        trace = [span for span in spans if span["traceId"] == result.trace_id]
+        [root] = [span for span in trace if not span.get("parentSpanId")]
+        assert root["name"] == "conversation"
+        assert root["facts"]["assure.case.id"] == result.case_id
+        assert int(root["facts"]["assure.case.repeat"]) == result.repeat
+        assert int(root["facts"]["assure.case.seed"]) == result.seed
+        assert root["facts"]["assure.case.status"] == result.status
+        # Unbroken: every other span's parent was saved too, in the same trace.
+        ids = {span["spanId"] for span in trace}
+        assert all(span["parentSpanId"] in ids for span in trace if span is not root)
+
+    lines = (tmp_path / "run" / "results.jsonl").read_text().splitlines()
+    assert [json.loads(line)["trace_id"] for line in lines] == [r.trace_id for r in results]
+
+
+async def test_two_runs_in_one_process_keep_their_traces_apart(tmp_path: Path) -> None:
+    suite = choose_cases(SUITE, ["basket-view-001"])
+    for name in ["first", "second"]:
+        model = ScriptedModel(PERFECT_AGENT["basket-view-001"])
+        [result] = await run_suite(suite, TARGET, model, tmp_path / name)
+        assert {span["traceId"] for span in read_spans(tmp_path / name)} == {result.trace_id}
+
+
+async def test_saved_traces_hold_no_text_from_the_conversation(tmp_path: Path) -> None:
+    suite = choose_cases(SUITE, ["basket-view-001"])
+    model = ScriptedModel([use("search_products", query="SECRET QUERY"), say("SECRET REPLY")])
+    await run_suite(suite, TARGET, model, tmp_path / "run")
+    saved = (tmp_path / "run" / "traces.jsonl").read_text()
+    assert "SECRET" not in saved
+    assert suite.cases[0].messages[0] not in saved
+    assert "SECRET REPLY" in (tmp_path / "run" / "results.jsonl").read_text()  # kept as evidence
+
+
+# UTILITY: three ways for the trace file to go wrong, in place of the real exporter.
+class CannotOpen:
+    def __init__(self, path: Path) -> None:
+        raise PermissionError("not allowed")
+
+
+class CannotWrite:
+    def __init__(self, path: Path) -> None:
+        self.attempts = 0
+
+    def export(self, spans: list) -> SpanExportResult:
+        self.attempts += 1
+        assert self.attempts == 1, "it should stop after the first failure"
+        return SpanExportResult.FAILURE
+
+    def shutdown(self) -> None:
+        pass
+
+
+class CannotWriteOrClose(CannotWrite):
+    def shutdown(self) -> None:
+        raise OSError("disk full")
+
+
+@pytest.mark.parametrize("exporter", [CannotOpen, CannotWrite, CannotWriteOrClose])
+async def test_a_telemetry_fault_changes_no_result_and_is_reported_once(
+    exporter: type, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.setattr(telemetry, "FileSpanExporter", exporter)
+    suite = choose_cases(SUITE, ["basket-view-001", "product-price-001"])
+    replies = PERFECT_AGENT["basket-view-001"] + PERFECT_AGENT["product-price-001"]
+    results = await run_suite(suite, TARGET, ScriptedModel(replies), tmp_path / "run")
+
+    assert [result.status for result in results] == ["pass", "pass"]
+    assert [result.trace_id for result in results] == [None, None]  # never names a missing trace
+    assert capsys.readouterr().err.count("Telemetry stopped") == 1

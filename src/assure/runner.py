@@ -1,10 +1,11 @@
 """The runner: put the agent through every case, and save what happened.
 
-Each run gets its own folder with two files:
+Each run gets its own folder with three files:
 
 - ``manifest.json``: what produced the results (see :mod:`assure.manifest`).
 - ``results.jsonl``: one line per conversation, with its score and everything behind it: each
   message, tool call and reply, and the world before and after.
+- ``traces.jsonl``: what happened inside each conversation, and when (see :mod:`assure.telemetry`).
 
 A run can put the agent through the whole suite several times. An agent that passes a case once may
 have been lucky, and a customer needs it to work every time.
@@ -21,6 +22,7 @@ from types import ModuleType
 
 from mcp import Client
 
+from assure import telemetry
 from assure.agent import Agent, Turn
 from assure.cases import Case, Suite
 from assure.llm import REPEATABLE, ModelError, OllamaModel, Sampling, ScriptedModel
@@ -45,6 +47,7 @@ class CaseResult:
     turns: list[Turn]
     before: dict
     after: dict
+    trace_id: str | None = None  # finds this conversation in traces.jsonl; None if it isn't there
 
 
 def plan_repeats(repeats: int, temperature: float) -> list[Sampling]:
@@ -87,7 +90,10 @@ async def run_suite(
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False))
 
     results = []
-    with (folder / "results.jsonl").open("w") as file:
+    with (
+        (folder / "results.jsonl").open("w") as file,
+        telemetry.save_spans(folder / "traces.jsonl"),
+    ):
         # The whole suite once, then the whole suite again, so a run that is stopped early has
         # tried every case about equally often.
         for repeat, sampling in enumerate(samplings, start=1):
@@ -110,7 +116,22 @@ async def run_case(
     sampling: Sampling = REPEATABLE,
     repeat: int = 1,
 ) -> CaseResult:
-    """Hold one case's conversation in a brand-new world, and score it."""
+    """Hold one case's conversation in a brand-new world, and score it. All inside one trace."""
+    with telemetry.conversation_span(case.id, repeat, sampling.seed) as span:
+        result = await hold_conversation(case, target, model, sampling, repeat)
+        result.trace_id = telemetry.trace_id(span)
+        telemetry.record_status(span, result.status)
+    return result
+
+
+async def hold_conversation(
+    case: Case,
+    target: ModuleType,
+    model: OllamaModel | ScriptedModel,
+    sampling: Sampling,
+    repeat: int,
+) -> CaseResult:
+    """The work of ``run_case``: build the world, send each message, and score what happened."""
     with TemporaryDirectory() as folder:
         world_path = target.create_world(Path(folder) / "world.db")
         target.prepare_world(world_path, case.customer, case.setup)

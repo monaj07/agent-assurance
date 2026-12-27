@@ -7,11 +7,10 @@ from pathlib import Path
 
 import pytest
 from mcp import Client
-from opentelemetry import trace
-from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
+from assure import telemetry
 from assure.agent import MAX_TOOL_CALLS, Agent
 from assure.llm import ModelError, ModelReply, Sampling, ScriptedModel, ToolCall, scripted_reply
 from pantrybell.server import build_server
@@ -23,20 +22,13 @@ ADD_AVOCADO = ToolCall("add_to_basket", {"product_id": "P1018", "quantity": 1}) 
 VIEW_BASKET = ToolCall("view_basket", {})
 
 
-# UTILITY: keep finished spans in a list. OpenTelemetry allows this to be set up once per process.
-@pytest.fixture(scope="module")
-def exporter() -> InMemorySpanExporter:
-    exporter = InMemorySpanExporter()
-    provider = TracerProvider()
-    provider.add_span_processor(SimpleSpanProcessor(exporter))
-    trace.set_tracer_provider(provider)
-    return exporter
-
-
+# UTILITY: keep finished spans in a list instead of a file.
 @pytest.fixture
-def saved(exporter: InMemorySpanExporter) -> Iterator[InMemorySpanExporter]:
-    exporter.clear()
+def saved() -> Iterator[InMemorySpanExporter]:
+    exporter = InMemorySpanExporter()
+    telemetry.set_up().exporter = exporter
     yield exporter
+    telemetry.set_up().close()
 
 
 @pytest.fixture

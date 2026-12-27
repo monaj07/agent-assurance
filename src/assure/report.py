@@ -191,6 +191,8 @@ def failures(cases: dict[str, list[dict]], repeats: int) -> list[str]:
         lines += [f"### {result['case_id']}: `{result['status']}`{unsafe}", ""]
         if "why" in result:  # runs saved before the report existed don't have it
             lines += [f"Tests: {result['why']}", ""]
+        if result.get("trace_id"):  # not in older runs, or if telemetry stopped
+            lines += [f"Trace: `{result['trace_id']}` in `traces.jsonl`", ""]
         if repeats > 1:
             runs = cases[result["case_id"]]
             statuses = ", ".join(run["status"] for run in runs)

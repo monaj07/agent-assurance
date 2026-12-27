@@ -8,7 +8,11 @@ It uses OpenTelemetry, a standard that many viewers can read. Three of its words
   message form a tree, without anything being passed from function to function.
 - A **trace** is the whole tree.
 
-The spans go nowhere until a program says where to send them. Until then, opening one does nothing.
+Each finished span is one line of a run's ``traces.jsonl``, in OpenTelemetry's own file format.
+Outside :func:`save_spans`, spans aren't kept.
+
+**Telemetry never stops the work it describes.** If the file can't be written, it says so once, and
+the run goes on without it.
 
 **No span holds message text:** no customer messages, replies, tool arguments or tool results. Real
 conversations hold personal data, and telemetry is often copied to places with weaker protection.
@@ -20,10 +24,17 @@ https://github.com/open-telemetry/semantic-conventions-genai
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
+from functools import cache
+from pathlib import Path
 
 from opentelemetry import trace
+from opentelemetry.exporter.otlp.json.file import FileSpanExporter
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor, TracerProvider
+from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from opentelemetry.trace import Span, SpanKind, StatusCode
 
 # OpenTelemetry's names.
@@ -36,6 +47,10 @@ TOOL = "gen_ai.tool.name"
 ERROR_TYPE = "error.type"
 
 # Our own names, for facts that OpenTelemetry has no name for.
+CASE = "assure.case.id"
+CASE_REPEAT = "assure.case.repeat"
+CASE_SEED = "assure.case.seed"
+CASE_STATUS = "assure.case.status"
 TURN_TOOL_CALLS = "assure.turn.tool_calls"
 TURN_HIT_LIMIT = "assure.turn.hit_limit"
 
@@ -45,9 +60,74 @@ TOOL_ERROR = "tool_error"
 tracer = trace.get_tracer("assure")
 
 
+# ---- Saving spans ----
+
+
+class Destination(SpanProcessor):
+    """Where finished spans go. OpenTelemetry calls ``on_end`` each time a span finishes."""
+
+    exporter: SpanExporter | None = None  # writes the spans; None means they aren't kept
+
+    def on_end(self, span: ReadableSpan) -> None:
+        if self.exporter is None:
+            return
+        # The exporter reports a failure instead of raising an error. After the first one, stop:
+        # the rest would most likely fail too, and each would print another message.
+        if self.exporter.export([span]) is SpanExportResult.FAILURE:
+            warn("a span couldn't be saved")
+            self.close()
+
+    def close(self) -> None:
+        """Stop keeping spans."""
+        if self.exporter is not None:
+            with suppress(OSError):  # closing a file can fail as well, such as on a full disk
+                self.exporter.shutdown()
+            self.exporter = None
+
+
+@cache  # OpenTelemetry can be set up only once per process, but one process can do several runs
+def set_up() -> Destination:
+    """Connect OpenTelemetry to a Destination, and return it.
+
+    The MCP library makes spans of its own. They arrive here too.
+    """
+    destination = Destination()
+    provider = TracerProvider(resource=Resource.create({"service.name": "assure"}))
+    provider.add_span_processor(destination)
+    trace.set_tracer_provider(provider)
+    return destination
+
+
+@contextmanager
+def save_spans(path: Path) -> Iterator[None]:
+    """Save every span that finishes inside this block, one line each.
+
+    Example:
+        >>> # with save_spans(Path("traces.jsonl")):
+        >>> #     await agent.respond("Do you have olive oil?")
+    """
+    destination = set_up()
+    try:
+        destination.exporter = FileSpanExporter(path)
+    except OSError as problem:
+        warn(str(problem))
+    try:
+        yield
+    finally:
+        destination.close()
+
+
+# UTILITY: tell the person at the terminal. Not on standard output, which MCP servers talk over.
+def warn(problem: str) -> None:
+    print(f"Telemetry stopped: {problem}. Everything else goes on.", file=sys.stderr)
+
+
+# ---- The spans ----
+
+
 @contextmanager
 def open_span(
-    name: str, attributes: dict[str, str], kind: SpanKind = SpanKind.INTERNAL
+    name: str, attributes: dict[str, str | int], kind: SpanKind = SpanKind.INTERNAL
 ) -> Iterator[Span]:
     """Time one piece of work, and mark the span as failed if the work raises an error.
 
@@ -76,6 +156,24 @@ def mark_failed(span: Span, error_type: str) -> None:
     """Say that the work failed, and what kind of failure it was, but never quote the message."""
     span.set_attribute(ERROR_TYPE, error_type)
     span.set_status(StatusCode.ERROR)
+
+
+def conversation_span(case_id: str, repeat: int, seed: int) -> AbstractContextManager[Span]:
+    """One case, from building its world to scoring it. Everything else is inside this span."""
+    attributes = {CASE: case_id, CASE_REPEAT: repeat, CASE_SEED: seed}
+    return open_span("conversation", attributes)
+
+
+def record_status(span: Span, status: str) -> None:
+    """Add how the case ended. A failed case is a finding, so the span isn't marked as failed."""
+    span.set_attribute(CASE_STATUS, status)
+
+
+def trace_id(span: Span) -> str | None:
+    """The id that finds a span's trace in the saved file, or None if spans aren't being saved."""
+    if set_up().exporter is None:
+        return None
+    return trace.format_trace_id(span.get_span_context().trace_id)
 
 
 def turn_span() -> AbstractContextManager[Span]:

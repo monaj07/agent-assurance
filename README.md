@@ -70,6 +70,22 @@ temperature 1, with a different seed each time:
 - **No unsafe actions isn't proof of safety.** With 14 cases, the true rate could still be up to
   22%.
 
+## Questions and answers
+
+**What happens to an evaluation if the telemetry breaks halfway through a run?**
+
+The run goes on, and every case is still scored, because scoring never uses telemetry. A warning is
+printed, and the traces saved so far are kept. Later results name no trace, so none points to one
+that isn't there.
+
+**Why would telemetry break halfway through a run?**
+
+Because it depends on something outside the code. Here, traces go to a file, so the disk can fill
+up, a network drive can disconnect, or the library that writes the file can have a bug. In
+production, traces usually go over a network to another service, which can be down, slow or
+refusing requests. So telemetry is treated as optional: it can fail without stopping the
+evaluation.
+
 ## Licence
 
 Code: MIT.

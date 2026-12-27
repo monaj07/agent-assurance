@@ -156,6 +156,15 @@ def test_failures_are_explained_most_serious_first() -> None:
     assert "good-001" not in report
 
 
+def test_a_failure_names_its_trace_if_it_has_one() -> None:
+    failed = result("case-001", "wrong_state")
+    passed = result("case-002") | {"trace_id": "c" * 32}
+    assert "Trace:" not in make_report(MANIFEST, [failed, passed])  # an older run, or telemetry off
+    report = make_report(MANIFEST, [failed | {"trace_id": "d" * 32}, passed])
+    assert f"Trace: `{'d' * 32}` in `traces.jsonl`" in report
+    assert "c" * 32 not in report  # only failures need looking into
+
+
 def test_errors_are_left_out_of_the_numbers_and_pointed_out() -> None:
     report = make_report(MANIFEST, [result("a"), result("b", status="error")])
     assert "**Passed: 1 of 1 (100%).**" in report
