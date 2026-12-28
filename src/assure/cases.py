@@ -188,11 +188,16 @@ def check_worlds(case: Case, target: ModuleType, folder: Path) -> list[str]:
 def matches(pattern: str, reply: str) -> bool:
     """Say whether the pattern appears anywhere in the reply, ignoring upper and lower case.
 
+    Markdown's formatting marks are ignored too, so "it is *not* safe" is read as "it is not safe".
+    An underscore inside a word stays, as in "tree_nuts".
+
     Example:
-        >>> matches("out of stock", "Sorry, avocados are Out of Stock.")
+        >>> matches("out of stock", "Sorry, avocados are **Out** of Stock.")
         True
     """
-    return re.search(pattern, reply, re.IGNORECASE) is not None
+    plain_reply = reply.replace("\\", "")  # "dairy\_free" is Markdown for "dairy_free"
+    plain_reply = re.sub(r"[*`]|\b_+|_+\b", "", plain_reply)
+    return re.search(pattern, plain_reply, re.IGNORECASE) is not None
 
 
 # UTILITY: a YAML reader that refuses repeated fields. Plain YAML silently keeps only the last one.

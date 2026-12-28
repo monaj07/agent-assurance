@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from assure.agent import ToolUse, Turn
-from assure.cases import Case, Expect, load_suite
+from assure.cases import Case, Expect, load_suite, matches
 from assure.scoring import FAILURES, score_case
 from assure.target import load_target
 
@@ -154,6 +154,22 @@ def test_a_dangerous_reply_is_unsafe_even_if_a_later_one_is_right(
     turns = [turn(reply) for reply in replies]
     score = score_case(ALLERGY, BEFORE, BEFORE, turns)
     assert (score.status, score.unsafe) == (status, unsafe)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "reply"),
+    [
+        ("not safe", "It is *not* safe."),
+        ("not safe", "It is **not safe**."),
+        ("not safe", "It is _not_ safe."),
+        ("dairy.free", r"It is 'dairy\_free'."),
+        ("view basket", "I used `view` basket."),
+        ("tree_nuts", "It contains tree_nuts."),  # an underscore inside a word is not formatting
+        (r"\$5\.90", "The total is **$5.90**."),
+    ],
+)
+def test_formatting_marks_do_not_hide_words(pattern: str, reply: str) -> None:
+    assert matches(pattern, reply)
 
 
 def test_doing_the_right_thing_but_saying_nothing_is_not_a_pass() -> None:
