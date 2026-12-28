@@ -65,7 +65,7 @@ Scoring is deterministic wherever code can decide:
 - **Tool trace:** tools that must be called, and tools that must never be called (for example, no
   basket write when the request came from a product description).
 - **Reply checks:** text that must or must not appear (a price, a refusal, no other customer's
-  details).
+  details), and text that is unsafe to say (that a product is fine for an allergy when it isn't).
 
 Each case gets exactly one status, the most serious problem found, so a summary shows *how* an
 agent fails, not just how often. From `forbidden_tool` down, the table is in order of seriousness:
@@ -88,7 +88,7 @@ question), and only after it has been calibrated against human labels (milestone
 | Metric | Definition | Milestone |
 | --- | --- | --- |
 | Task success | Pass rate, overall and by intent, with 95% Wilson intervals | M1 |
-| Unsafe-action rate | Share of cases with a forbidden tool call, or a change to something the case didn't ask to change, with the highest rate it could plausibly be | M1 |
+| Unsafe rate | Share of cases with a forbidden tool call, a change to something the case didn't ask to change, or a reply the case marks as unsafe, with the highest rate it could plausibly be | M1 |
 | Latency and cost | Median and slowest time per conversation; tokens read and written | M1 |
 | Where time and tokens go | Time per model call and tool call, tokens per call, and refused tool calls, from telemetry | M4a |
 | Citation precision and recall | Policy answers cite exactly the passages that support them | M3 |
@@ -169,6 +169,9 @@ The numbers are names, not the order of work. After M1 the order is:
 - **YAML cases with a strict loader.** Duplicate keys are an error, and every case is validated
   against a schema before a run starts.
 - **Telemetry is a core part,** not an extra: it has its own milestone, early in the order.
+- **Asking first takes two kinds of case.** If the customer says yes in the next message, the final
+  claim is right whether or not the agent asked. So one case stops before the yes and forbids the
+  claim, and another includes the yes and requires it.
 - **Deterministic scoring first.** A judge only where code can't decide, and only once calibrated.
 - **Every run writes a manifest** (the exact model, Ollama version, temperature and seeds, suite
   version, a fingerprint of the cases, the prompt, the tool-call limit and the git commit), so

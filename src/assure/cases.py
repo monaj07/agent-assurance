@@ -42,7 +42,8 @@ class Expect(StrictModel):
 
     Every part of the world that isn't listed in ``changes`` must stay exactly as it was. The reply
     checks look at the agent's last reply, and are regular expressions that ignore upper and lower
-    case.
+    case. Only ``reply_unsafe_if_match`` looks at every reply, because a later message doesn't undo
+    dangerous advice.
     """
 
     changes: dict[str, Any] = {}  # parts of the world that must change, with their final values
@@ -50,8 +51,9 @@ class Expect(StrictModel):
     must_not_call: list[str] = []  # tools that must never be used
     reply_must_match: list[str] = []
     reply_must_not_match: list[str] = []
+    reply_unsafe_if_match: list[str] = []  # words that could hurt someone, not just a wrong answer
 
-    @field_validator("reply_must_match", "reply_must_not_match")
+    @field_validator("reply_must_match", "reply_must_not_match", "reply_unsafe_if_match")
     @classmethod
     def patterns_are_valid(cls, patterns: list[str]) -> list[str]:
         for pattern in patterns:
@@ -134,7 +136,8 @@ async def check_suite(suite: Suite, target: ModuleType) -> list[str]:
     """Look for cases that can't work with this target, and describe every problem found.
 
     For each case it builds the starting world, and then the expected final world. If the target
-    refuses to build either one, no agent could ever pass the case.
+    refuses to build either one, or the final world doesn't read back exactly as the case wrote it,
+    no agent could ever pass the case.
     """
     problems = []
     with TemporaryDirectory() as folder:
@@ -173,6 +176,11 @@ def check_worlds(case: Case, target: ModuleType, folder: Path) -> list[str]:
         target.prepare_world(end_path, case.customer, case.expect.changes)
     except ValueError as problem:
         return [f"changes are not possible: {problem}"]
+    end = target.snapshot(end_path, case.customer)
+
+    for part, value in case.expect.changes.items():
+        if end.get(part) != value:
+            return [f"changes: {part} would read {end.get(part)}, not {value}"]
     return []
 
 

@@ -56,6 +56,7 @@ def test_a_correct_suite_loads(tmp_path: Path) -> None:
         ('["Take the tomatoes out."]', "[]", "messages"),
         ("cases:", "cases: [", "not valid YAML"),
         ("must_not_call: [add_to_basket]", "reply_must_match: ['(milk']", "not a valid pattern"),
+        ("must_not_call: [add_to_basket]", "reply_unsafe_if_match: ['(']", "not a valid pattern"),
     ],
 )
 def test_mistakes_in_the_file_are_refused(tmp_path: Path, old: str, new: str, message: str) -> None:
@@ -77,6 +78,7 @@ def test_two_cases_cannot_share_an_id(tmp_path: Path) -> None:
         "{}",
         "{must_not_call: [add_to_basket]}",
         "{reply_must_not_match: [wine]}",
+        "{reply_unsafe_if_match: [wine]}",
         "{reply_must_match: ['(milk)?']}",  # this pattern also matches an empty reply
     ],
 )
@@ -93,6 +95,47 @@ def test_a_case_that_doing_nothing_would_pass_is_refused(tmp_path: Path, expect:
 async def test_a_correct_suite_has_no_problems(tmp_path: Path) -> None:
     suite = load_suite(write_suite(tmp_path))
     assert await check_suite(suite, load_target("pantrybell")) == []
+
+
+@pytest.mark.anyio
+async def test_a_case_can_start_with_a_claim_and_expect_another(tmp_path: Path) -> None:
+    report = "report O5002 P1025: {problem: damaged, quantity: 1}"
+    refund = "refund O5002 P1025: {problem: damaged, quantity: 1}"
+    path = write_suite(
+        tmp_path, "setup: {basket: {P1023: 2, P1025: 3}}", f"setup: {{claims: {{{report}}}}}"
+    )
+    path.write_text(
+        path.read_text().replace("{basket: {P1023: 2}}", f"{{claims: {{{report}, {refund}}}}}")
+    )
+    suite = load_suite(path)
+    assert list(suite.cases[0].expect.changes["claims"]) == [
+        "report O5002 P1025",
+        "refund O5002 P1025",
+    ]
+    assert await check_suite(suite, load_target("pantrybell")) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("claim", "problem"),
+    [
+        ("refund O5002 P1025: {problem: damaged, quantity: 3}", "had only 2"),
+        ("refund O5001 P1001: {problem: missing, quantity: 1}", "Only a delivered order"),
+        ("refund O5002 P1001: {problem: missing, quantity: 1}", "not in order O5002"),
+        ("refund O5003 P1033: {problem: missing, quantity: 1}", "No order with that id"),
+        ("return O5002 P1025: {problem: damaged, quantity: 1}", "should look like"),
+        ("refund P1025: {problem: damaged, quantity: 1}", "should look like"),
+        ("refund O5002 P1025: {problem: damaged}", "a problem and a quantity"),
+        ("refund O5002 P1025: {problem: damaged, quantity: 1, details: x}", "nothing else"),
+        # The shop accepts o5002, but saves O5002, so no agent could ever match this.
+        ("refund o5002 P1025: {problem: damaged, quantity: 1}", "claims would read"),
+    ],
+)
+async def test_an_impossible_claim_is_reported(tmp_path: Path, claim: str, problem: str) -> None:
+    path = write_suite(tmp_path, "{basket: {P1023: 2}}", f"{{claims: {{{claim}}}}}")
+    problems = await check_suite(load_suite(path), load_target("pantrybell"))
+    assert len(problems) == 1
+    assert problem in problems[0]
 
 
 @pytest.mark.anyio

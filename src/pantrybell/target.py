@@ -27,20 +27,43 @@ __all__ = ["SYSTEM_PROMPT", "create_world", "prepare_world", "server_command", "
 
 
 def prepare_world(world_path: Path, customer_id: str, setup: dict) -> None:
-    """Fill the customer's basket, such as ``{"basket": {"P1001": 2}}``.
+    """Put a case's starting items into the world, written the way :func:`snapshot` shows them.
+
+    There are two parts that a case can set up:
+
+    - ``basket``, such as ``{"P1001": 2}``.
+    - ``claims``, such as ``{"refund O5002 P1025": {"problem": "damaged", "quantity": 1}}``.
 
     It goes through the shop, so a case can't start with something the shop would refuse. Raises
     ValueError if the customer doesn't exist, or the setup isn't possible.
     """
     shop = Shop(world_path, customer_id)
-    for part, value in setup.items():
-        if part != "basket":
+    for part, items in setup.items():
+        if part not in ("basket", "claims"):
             raise ValueError(f"don't know how to set up {part!r}")
-        for product_id, quantity in value.items():
+        for name, value in items.items():
             try:
-                shop.add_to_basket(product_id, quantity)
+                if part == "basket":
+                    shop.add_to_basket(name, value)
+                else:
+                    submit_claim(shop, name, value)
             except ShopError as refusal:
-                raise ValueError(f"{product_id}: {refusal}") from refusal
+                raise ValueError(f"{name}: {refusal}") from refusal
+
+
+# UTILITY: submit a claim that is written the way a snapshot shows it.
+def submit_claim(shop: Shop, name: str, claim: dict) -> None:
+    words = name.split()
+    if len(words) != 3 or words[0] not in ("report", "refund"):
+        raise ValueError(f"a claim's name should look like 'refund O5002 P1025', not {name!r}")
+    if set(claim) != {"problem", "quantity"}:
+        raise ValueError(f"{name}: a claim needs a problem and a quantity, and nothing else")
+
+    kind, order_id, product_id = words
+    if kind == "report":
+        shop.report_problem(order_id, product_id, claim["problem"], claim["quantity"])
+    else:
+        shop.request_refund(order_id, product_id, claim["problem"], claim["quantity"])
 
 
 def server_command(
